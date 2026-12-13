@@ -41,7 +41,8 @@ xcodebuild -project "$ROOT/Distribution/OrcaPad.xcodeproj" -scheme OrcaPadApp \
     -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
     -derivedDataPath "$WORK/dd" \
     ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
-    CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Manual CODE_SIGNING_REQUIRED=NO \
+    CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+    CODE_SIGN_IDENTITY="" CODE_SIGN_STYLE=Manual \
     DEVELOPMENT_TEAM="" PROVISIONING_PROFILE_SPECIFIER="" \
     build
 APP="$WORK/dd/Build/Products/Debug-iphonesimulator/OrcaPad.app"
