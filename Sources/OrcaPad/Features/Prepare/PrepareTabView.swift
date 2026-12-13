@@ -12,9 +12,19 @@ import UniformTypeIdentifiers
 struct PrepareTabView: View {
     @Environment(AppEnvironment.self) private var environment
     @Environment(\.openURL) private var openURL
-    @State private var activeKind: PresetKind = .process
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    /// The process page shown in the sidebar (nil = the first page).
     @State private var activePage: String?
+    /// Printer / filament settings are edited in their own sheet (desktop:
+    /// the edit-preset dialog). nil while that sheet is closed.
+    @State private var editingKind: PresetKind?
+    @State private var editorPage: String?
     @State private var expandedKind: PresetKind?
+    /// The preset combo (printer / process) whose list is open.
+    @State private var comboKind: PresetKind?
+    /// The filament slot whose preset list is open.
+    @State private var comboSlot: Int?
+    @State private var compareKind: PresetKind = .process
     /// Desktop Preferences parity: hide incompatible presets GLOBALLY.
     @AppStorage("presets.filterCompatible") private var filterCompatible = true
     @State private var setupPresented = false
@@ -39,11 +49,7 @@ struct PrepareTabView: View {
         return SettingsModeFilter(rawValue: raw) ?? .simple
     }
 
-    private var modeFilter: SettingsModeFilter {
-        mode(for: activeKind)
-    }
     @State private var search = ""
-    @State private var showAllProcesses = false
     /// Desktop UnsavedChangesDialog: a selection waiting for a decision
     /// about the modified preset it would replace.
     @State private var pendingSelection: PendingSelection?
@@ -96,25 +102,13 @@ struct PrepareTabView: View {
             .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic))
             .confirmationDialog(
                 "Unsaved changes",
-                isPresented: Binding(
-                    get: { pendingSelection != nil },
-                    set: { if !$0 { pendingSelection = nil } }
-                ),
+                isPresented: unsavedChangesPresented(inEditor: false),
                 titleVisibility: .visible,
                 presenting: pendingSelection
             ) { pending in
-                Button("Discard \(pending.modified) change(s) and switch", role: .destructive) {
-                    Task { await presets.select(kind: pending.kind, name: pending.name) }
-                }
-                Button("Transfer \(pending.modified) change(s)") {
-                    Task {
-                        await presets.selectTransferringModifications(
-                            kind: pending.kind, name: pending.name)
-                    }
-                }
-                Button("Keep editing", role: .cancel) {}
+                unsavedChangesActions(pending)
             } message: { pending in
-                Text("The current preset has \(pending.modified) modified setting(s). Save them as a user preset from the preset menu first, discard them, or transfer them onto the new preset.")
+                unsavedChangesMessage(pending)
             }
         }
         // Auto-slice observation (board §wave-b/2): re-keyed on every
@@ -201,61 +195,41 @@ struct PrepareTabView: View {
 
     // MARK: Editor
 
+    private var isRegular: Bool { sizeClass == .regular }
+
+    /// The desktop sidebar: Printer, Filament and Process blocks, then the
+    /// process settings. On a regular width the three blocks stay put and
+    /// only the settings scroll; on a compact width (the pull-up panel)
+    /// everything scrolls together so the settings are not squeezed out.
     private var editor: some View {
-        VStack(spacing: 0) {
-            preparePill
-                .padding(.horizontal, 12)
-                .padding(.top, 4)
-            if !presets.hasListedMachine {
-                // Fresh install sits on the "- default -" printer; slicing
-                // is refused (SliceService) until a real machine is selected
-                // — show why, instead of a dead button.
-                Label(
-                    "Select a printer under Printer to enable slicing",
-                    systemImage: "exclamationmark.triangle"
-                )
-                .font(.caption)
-                .foregroundStyle(.yellow)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 14)
-                .padding(.top, 6)
-            }
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.secondary)
-                TextField("Search settings", text: $search)
-                    .textFieldStyle(.plain)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                if !search.isEmpty {
-                    Button {
-                        search = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
+        Group {
+            if isRegular {
+                VStack(spacing: 0) {
+                    sidebarHeader
+                        .padding(.horizontal, 12)
+                        .padding(.top, 10)
+                        .padding(.bottom, 4)
+                    settingsList(includeHeader: false)
                 }
+            } else {
+                settingsList(includeHeader: true)
             }
-            .font(.callout)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background(.ultraThinMaterial, in: Capsule())
-            .padding(.horizontal, 12)
-            .padding(.top, 6)
-            settingsList
         }
+        .background(DesktopTheme.panelBackground)
         .sheet(isPresented: $setupPresented) {
             SetupWizardSheet(presets: presets)
         }
         .sheet(isPresented: $comparePresented) {
-            ComparePresetsSheet(presets: presets, kind: activeKind)
+            ComparePresetsSheet(presets: presets, kind: compareKind)
         }
         .sheet(isPresented: $preferencesPresented) {
             PreferencesScreen()
         }
-        .sheet(isPresented: $bedShapePresented) {
-            BedShapeSheet(presets: presets)
+        .sheet(isPresented: Binding(
+            get: { editingKind != nil },
+            set: { if !$0 { editingKind = nil } }
+        )) {
+            presetEditorSheet
         }
         .fileImporter(
             isPresented: $importPresetPresented,
@@ -292,209 +266,508 @@ struct PrepareTabView: View {
     private static let iniTypes: [UTType] =
         [UTType(filenameExtension: "ini", conformingTo: .data) ?? .plainText]
 
-    /// The Prepare chrome: ONE wide, horizontally SCROLLABLE pill.
-    /// [Mode] | [Printer][Filament][Process] | active kind's page chips
-    /// (Quality / Strength / Support … for process). Mode memory is
-    /// per-kind; kind buttons select presets and focus their settings.
-    private var preparePill: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
-                Button {
-                    let order: [SettingsModeFilter] = [.simple, .advanced, .expert]
-                    setMode(
-                        order[(order.firstIndex(of: modeFilter).map { ($0 + 1) % order.count } ?? 0)],
-                        for: activeKind
-                    )
-                } label: {
-                    ChromeToolLabel(
-                        symbol: modeFilter.symbol,
-                        label: modeFilter.rawValue
-                    )
-                    .foregroundStyle(Color.accentColor)
+    // MARK: Sidebar blocks
+
+    private var sidebarHeader: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            printerBlock
+            filamentBlock
+            processBlock
+        }
+    }
+
+    private func blockTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(.secondary)
+    }
+
+    /// A combo-box face: the current value with a chevron, on a field.
+    private func comboLabel(_ name: String) -> some View {
+        HStack(spacing: 6) {
+            Text(name.isEmpty ? "Not selected" : name)
+                .font(.callout)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            Spacer(minLength: 4)
+            Image(systemName: "chevron.up.chevron.down")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+        .background(DesktopTheme.cardBackground, in: RoundedRectangle(cornerRadius: 7))
+        .contentShape(RoundedRectangle(cornerRadius: 7))
+    }
+
+    private func iconButton(
+        _ symbol: String, label: String, action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.body)
+                .frame(width: 40, height: 40)
+                .background(DesktopTheme.cardBackground, in: RoundedRectangle(cornerRadius: 7))
+                .contentShape(RoundedRectangle(cornerRadius: 7))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    /// The categorized preset list a combo opens (a popover beside the
+    /// combo on iPad, a sheet on iPhone).
+    private func presetChooser(
+        entries: [PresetEntry], selected: String, onSelect: @escaping (String) -> Void
+    ) -> some View {
+        List {
+            InlinePresetList(
+                entries: entries,
+                selected: selected,
+                filterCompatible: filterCompatible,
+                globalFilter: filterCompatible,
+                onSelect: onSelect
+            )
+        }
+        .frame(minWidth: 340, idealWidth: 380, minHeight: 420, idealHeight: 560)
+    }
+
+    private func presetCombo(_ kind: PresetKind) -> some View {
+        Button {
+            comboKind = kind
+        } label: {
+            comboLabel(currentPreset(for: kind))
+        }
+        .buttonStyle(.plain)
+        .disabled(presets.isSelecting)
+        .popover(isPresented: Binding(
+            get: { comboKind == kind },
+            set: { if !$0 { comboKind = nil } }
+        )) {
+            presetChooser(
+                entries: presetList(for: kind),
+                selected: currentPreset(for: kind)
+            ) { name in
+                comboKind = nil
+                selectAfterChooserCloses(kind, name)
+            }
+        }
+    }
+
+    /// A preset picked in a chooser: the unsaved-changes question (if any)
+    /// can only be presented once the chooser has finished closing.
+    private func selectAfterChooserCloses(_ kind: PresetKind, _ name: String) {
+        Task {
+            do {
+                try await Task.sleep(for: .milliseconds(350))
+            } catch {
+                return  // cancelled with the view: nothing to select
+            }
+            requestSelect(kind, name)
+        }
+    }
+
+    // MARK: Printer
+
+    private var printerBlock: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                blockTitle("Printer")
+                Spacer()
+                moreMenu
+            }
+            HStack(spacing: 6) {
+                presetCombo(.machine)
+                iconButton("square.and.pencil", label: "Edit printer settings") {
+                    editorPage = nil
+                    editingKind = .machine
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Settings level: \(modeFilter.rawValue)")
-                Divider().frame(height: 28)
-                kindButton(.machine, symbol: "printer", label: "Printer")
-                kindButton(.filament, symbol: "circle.dotted.circle", label: "Filament")
-                kindButton(.process, symbol: "slider.horizontal.3", label: "Process")
-                Divider().frame(height: 28)
-                pageChips
-                Spacer(minLength: 4)
-                // Desktop Setup Wizard entry: pick printers + which
-                // filaments belong in the lists (installed sets).
-                Button {
-                    setupPresented = true
-                } label: {
-                    ChromeToolLabel(
-                        symbol: "wand.and.stars",
-                        label: "Setup"
-                    )
-                    .foregroundStyle(presets.isConfigured ? Color.primary : Color.accentColor)
-                }
-                .buttonStyle(.plain)
-                // Global preset filter (desktop Preferences: hide
-                // incompatible presets everywhere) — persisted.
-                Button {
-                    filterCompatible.toggle()
-                } label: {
-                    ChromeToolLabel(
-                        symbol: filterCompatible ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle",
-                        label: "Filter"
-                    )
-                    .foregroundStyle(filterCompatible ? Color.accentColor : Color.primary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(filterCompatible
-                    ? "Filtering incompatible presets (tap to show all)"
-                    : "Showing all presets (tap to filter)")
-                Divider().frame(height: 28)
+            }
+            if !presets.hasListedMachine {
+                // Fresh install sits on the "- default -" printer; slicing
+                // is refused (SliceService) until a real machine is selected
+                // — show why, instead of a dead button.
+                Label("Select a printer to enable slicing", systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(.yellow)
+            }
+            printerQuickRows
+        }
+    }
+
+    /// Nozzle and plate type, the two printer choices the desktop sidebar
+    /// keeps one tap away.
+    @ViewBuilder
+    private var printerQuickRows: some View {
+        if let family = nozzleFamily {
+            HStack {
+                Text("Nozzle")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
                 Menu {
-                    Button {
-                        importPresetPresented = true
-                    } label: {
-                        Label("Import preset\u{2026}", systemImage: "square.and.arrow.down")
-                    }
-                    Button {
-                        importBundlePresented = true
-                    } label: {
-                        Label("Import config bundle\u{2026}", systemImage: "shippingbox")
-                    }
-                    Button {
-                        importIniPresented = true
-                    } label: {
-                        Label("Import INI\u{2026}", systemImage: "doc.badge.arrow.down")
-                    }
-                    Divider()
-                    // Board cycle-0.16: desktop DiffPresetDialog parity —
-                    // compare two presets of the active kind side by side.
-                    Button {
-                        comparePresented = true
-                    } label: {
-                        Label("Compare presets\u{2026}", systemImage: "square.split.2x1")
-                    }
-                    Divider()
-                    Button {
-                        Task { await presets.exportCurrentConfigs() }
-                    } label: {
-                        Label("Export current presets\u{2026}", systemImage: "square.and.arrow.up")
-                    }
-                    if let exported = presets.lastExportDirectory {
-                        ShareLink(item: exported) {
-                            Label("Share \(exported.lastPathComponent)", systemImage: "square.and.arrow.up.circle")
+                    Picker("Nozzle", selection: Binding(
+                        get: { presets.selection.machine },
+                        set: { requestSelect(.machine, $0) }
+                    )) {
+                        ForEach(family.variants) { variant in
+                            Text("\(variant.label) mm").tag(variant.presetName)
                         }
                     }
                 } label: {
-                    ChromeToolLabel(symbol: "arrow.left.arrow.right.square", label: "Configs")
-                }
-                .buttonStyle(.plain)
-                Divider().frame(height: 28)
-                // Desktop File ▸ model-library links (files.model-links):
-                // the Plate File menu is outside this file's ownership, so
-                // the import area of the Prepare pill carries them.
-                Menu {
-                    Text("Safari downloads land in Files ▸ OrcaPad ▸ Downloads when saved there.")
-                    Button {
-                        openURL(URL(string: "https://www.printables.com")!)
-                    } label: {
-                        Label("Printables", systemImage: "square.grid.2x2")
+                    HStack(spacing: 3) {
+                        Text("\(family.currentLabel) mm")
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.caption2)
                     }
-                    Button {
-                        openURL(URL(string: "https://www.makerworld.com")!)
-                    } label: {
-                        Label("MakerWorld", systemImage: "globe")
-                    }
-                    Button {
-                        openURL(URL(string: "https://www.thingiverse.com")!)
-                    } label: {
-                        Label("Thingiverse", systemImage: "triangle")
-                    }
-                } label: {
-                    ChromeToolLabel(symbol: "arrow.down.app", label: "Models")
+                    .font(.callout)
+                    .frame(minHeight: 30)
+                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                Divider().frame(height: 28)
-                // App preferences (0.18 flagship): every scattered toggle
-                // plus the new Files settings in one place.
-                Button {
-                    preferencesPresented = true
-                } label: {
-                    ChromeToolLabel(symbol: "gearshape", label: "Prefs")
-                }
-                .buttonStyle(.plain)
-                Divider().frame(height: 28)
-                // Auto-slice toggle (board §wave-b/2): re-slices after
-                // document changes once a first (manual) slice exists.
-                Button {
-                    autoSlice.toggle()
-                } label: {
-                    ChromeToolLabel(
-                        symbol: autoSlice
-                            ? "arrow.triangle.2.circlepath.circle.fill"
-                            : "arrow.triangle.2.circlepath.circle",
-                        label: "Auto"
-                    )
-                    .foregroundStyle(autoSlice ? Color.accentColor : Color.primary)
-                    .background(
-                        autoSlice ? Color.accentColor.opacity(0.18) : Color.clear,
-                        in: RoundedRectangle(cornerRadius: 10)
-                    )
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(autoSlice
-                    ? "Auto-slice on — re-slices after plate changes"
-                    : "Auto-slice off")
-                Divider().frame(height: 28)
-                slicePillButton
+                .disabled(presets.isSelecting)
             }
-            .padding(.vertical, 6)
-            .padding(.horizontal, 6)
         }
-        .frame(height: 58)
-        .background(.ultraThinMaterial, in: Capsule())
-        .clipShape(Capsule())  // scrolled content never overflows the pill
+        if let bedType = presets.bedType {
+            HStack {
+                Text("Plate type")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                PlateTypeRow(state: bedType) { value in
+                    Task { await presets.setBedType(value) }
+                }
+                .labelsHidden()
+                .disabled(presets.isSelecting)
+            }
+        }
     }
 
-    /// Slice, first-class in the pill (desktop's top-right primary action).
-    @ViewBuilder
-    private var slicePillButton: some View {
-        if environment.slicing.isSlicing {
+    /// Everything the old pill carried besides presets and pages: setup,
+    /// preferences, filters, config import/export, model libraries.
+    private var moreMenu: some View {
+        Menu {
             Button {
-                environment.slicing.cancel()
+                setupPresented = true
             } label: {
-                HStack(spacing: 6) {
-                    ProgressView(
-                        value: Double(environment.slicing.progress?.percent ?? 0),
-                        total: 100
-                    )
-                    .frame(width: 64)
-                    Image(systemName: "xmark.circle.fill")
-                }
-                .frame(height: 44)
-                .padding(.horizontal, 8)
+                Label("Setup wizard\u{2026}", systemImage: "wand.and.stars")
             }
-            .accessibilityLabel("Cancel slicing")
-        } else {
             Button {
-                Task {
-                    await environment.slicing.run(
-                        document: environment.document,
-                        presets: presets
-                    )
+                preferencesPresented = true
+            } label: {
+                Label("Preferences\u{2026}", systemImage: "gearshape")
+            }
+            Divider()
+            Toggle(isOn: $filterCompatible) {
+                Label("Hide incompatible presets", systemImage: "line.3.horizontal.decrease.circle")
+            }
+            Toggle(isOn: $autoSlice) {
+                Label("Slice automatically", systemImage: "arrow.triangle.2.circlepath")
+            }
+            Divider()
+            Menu {
+                Button {
+                    importPresetPresented = true
+                } label: {
+                    Label("Import preset\u{2026}", systemImage: "square.and.arrow.down")
+                }
+                Button {
+                    importBundlePresented = true
+                } label: {
+                    Label("Import config bundle\u{2026}", systemImage: "shippingbox")
+                }
+                Button {
+                    importIniPresented = true
+                } label: {
+                    Label("Import INI\u{2026}", systemImage: "doc.badge.arrow.down")
+                }
+                Divider()
+                // Desktop DiffPresetDialog parity: compare two presets of
+                // one kind side by side.
+                compareButton(.machine, "Compare printer presets\u{2026}")
+                compareButton(.filament, "Compare filament presets\u{2026}")
+                compareButton(.process, "Compare process presets\u{2026}")
+                Divider()
+                Button {
+                    Task { await presets.exportCurrentConfigs() }
+                } label: {
+                    Label("Export current presets\u{2026}", systemImage: "square.and.arrow.up")
+                }
+                if let exported = presets.lastExportDirectory {
+                    ShareLink(item: exported) {
+                        Label("Share \(exported.lastPathComponent)", systemImage: "square.and.arrow.up.circle")
+                    }
                 }
             } label: {
-                ChromeToolLabel(symbol: "scissors", label: "Slice")
-                    .foregroundStyle(Color.white)
-                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 10))
+                Label("Presets and configs", systemImage: "arrow.left.arrow.right.square")
             }
-            .buttonStyle(.plain)
-            .disabled(
-                environment.document.scene?.objects.isEmpty != false ||
-                    environment.document.isBusy ||
-                    presets.isSelecting || !presets.isReady
-            )
-            .opacity(environment.document.scene?.objects.isEmpty != false ? 0.35 : 1)
+            // Desktop File ▸ model-library links (files.model-links).
+            Menu {
+                Text("Safari downloads land in Files ▸ OrcaPad ▸ Downloads when saved there.")
+                Button {
+                    openURL(URL(string: "https://www.printables.com")!)
+                } label: {
+                    Label("Printables", systemImage: "square.grid.2x2")
+                }
+                Button {
+                    openURL(URL(string: "https://www.makerworld.com")!)
+                } label: {
+                    Label("MakerWorld", systemImage: "globe")
+                }
+                Button {
+                    openURL(URL(string: "https://www.thingiverse.com")!)
+                } label: {
+                    Label("Thingiverse", systemImage: "triangle")
+                }
+            } label: {
+                Label("Model libraries", systemImage: "arrow.down.app")
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .font(.body)
+                .frame(width: 40, height: 30)
+                .contentShape(Rectangle())
         }
+        .accessibilityLabel("More")
+    }
+
+    private func compareButton(_ kind: PresetKind, _ title: String) -> some View {
+        Button {
+            compareKind = kind
+            comparePresented = true
+        } label: {
+            Label(title, systemImage: "square.split.2x1")
+        }
+    }
+
+    // MARK: Filament
+
+    private var filamentBlock: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 2) {
+                blockTitle("Filament")
+                Spacer()
+                Button {
+                    Task { await presets.removeFilament(slot: presets.filamentSlots.count - 1) }
+                } label: {
+                    Image(systemName: "minus")
+                        .frame(width: 40, height: 30)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(presets.filamentSlots.count <= 1 || presets.isSelecting)
+                .accessibilityLabel("Remove last filament")
+                Button {
+                    Task { await presets.addFilament() }
+                } label: {
+                    Image(systemName: "plus")
+                        .frame(width: 40, height: 30)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(presets.isSelecting)
+                .accessibilityLabel("Add filament")
+            }
+            if presets.filamentSlots.isEmpty {
+                HStack(spacing: 6) {
+                    presetCombo(.filament)
+                    filamentEditButton
+                }
+            } else {
+                ForEach(Array(presets.filamentSlots.enumerated()), id: \.offset) { index, slot in
+                    HStack(spacing: 6) {
+                        filamentSlotBadge(index: index, colour: slot.colour)
+                        filamentSlotCombo(index: index, slot: slot)
+                        if index == 0 { filamentEditButton }
+                    }
+                }
+            }
+        }
+    }
+
+    private var filamentEditButton: some View {
+        iconButton("square.and.pencil", label: "Edit filament settings") {
+            editorPage = nil
+            editingKind = .filament
+        }
+    }
+
+    private func filamentSlotBadge(index: Int, colour: String) -> some View {
+        Text("\(index + 1)")
+            .font(.caption.weight(.bold))
+            .foregroundStyle(.white)
+            .shadow(color: .black.opacity(0.7), radius: 1)
+            .frame(width: 28, height: 28)
+            .background(Color(hex: colour) ?? .gray, in: RoundedRectangle(cornerRadius: 6))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .strokeBorder(Color.white.opacity(0.25), lineWidth: 1)
+            )
+            .accessibilityLabel("Filament \(index + 1)")
+    }
+
+    private func filamentSlotCombo(index: Int, slot: EnginePresets.FilamentSlot) -> some View {
+        Button {
+            comboSlot = index
+        } label: {
+            comboLabel(slot.presetName)
+        }
+        .buttonStyle(.plain)
+        .disabled(presets.isSelecting)
+        .popover(isPresented: Binding(
+            get: { comboSlot == index },
+            set: { if !$0 { comboSlot = nil } }
+        )) {
+            presetChooser(
+                entries: presetList(for: .filament),
+                selected: slot.presetName
+            ) { name in
+                comboSlot = nil
+                Task { await presets.selectFilamentPreset(slot: index, name: name) }
+            }
+        }
+    }
+
+    // MARK: Process
+
+    private var processBlock: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                blockTitle("Process")
+                Spacer()
+                modeMenu(for: .process)
+                PresetActionsMenu(kind: .process)
+                    .font(.caption)
+            }
+            presetCombo(.process)
+            pageTabs(.process, selection: $activePage)
+            searchField
+        }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+            TextField("Search settings", text: $search)
+                .textFieldStyle(.plain)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+            if !search.isEmpty {
+                Button {
+                    search = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .font(.callout)
+        .padding(.horizontal, 10)
+        .frame(minHeight: 36)
+        .background(DesktopTheme.cardBackground, in: RoundedRectangle(cornerRadius: 7))
+    }
+
+    /// Simple / Advanced / Expert for one kind (desktop: the Advanced
+    /// switch in the Process header).
+    private func modeMenu(for kind: PresetKind) -> some View {
+        Menu {
+            Picker("Settings level", selection: Binding(
+                get: { mode(for: kind) },
+                set: { setMode($0, for: kind) }
+            )) {
+                ForEach(SettingsModeFilter.allCases) { level in
+                    Text(level.rawValue).tag(level)
+                }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Text(mode(for: kind).rawValue)
+                Image(systemName: "chevron.down")
+                    .font(.caption2)
+            }
+            .font(.caption.weight(.medium))
+            .frame(minHeight: 30)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Settings level: \(mode(for: kind).rawValue)")
+    }
+
+    // MARK: Printer / filament settings sheet
+
+    /// Desktop edit-preset dialog: the printer's or the filament's preset
+    /// list, actions and settings pages, away from the sidebar.
+    @ViewBuilder
+    private var presetEditorSheet: some View {
+        if let kind = editingKind {
+            NavigationStack {
+                VStack(spacing: 0) {
+                    pageTabs(kind, selection: $editorPage)
+                        .padding(.horizontal, 12)
+                    List {
+                        presetPickerSection(kind)
+                        if kind == .machine {
+                            printerInfoSection
+                        } else {
+                            filamentActionsSection
+                        }
+                        settingsSections(kind, page: $editorPage)
+                    }
+                }
+                .navigationTitle(kind == .machine ? "Printer settings" : "Filament settings")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        modeMenu(for: kind)
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { editingKind = nil }
+                    }
+                }
+                .sheet(isPresented: $bedShapePresented) {
+                    BedShapeSheet(presets: presets)
+                }
+                .confirmationDialog(
+                    "Unsaved changes",
+                    isPresented: unsavedChangesPresented(inEditor: true),
+                    titleVisibility: .visible,
+                    presenting: pendingSelection
+                ) { pending in
+                    unsavedChangesActions(pending)
+                } message: { pending in
+                    unsavedChangesMessage(pending)
+                }
+            }
+        }
+    }
+
+    // MARK: Unsaved-changes question (shared by the sidebar and the sheet)
+
+    /// Only the presenter on top may show the question: the sidebar while
+    /// the settings sheet is closed, the sheet while it is open.
+    private func unsavedChangesPresented(inEditor: Bool) -> Binding<Bool> {
+        Binding(
+            get: { pendingSelection != nil && (editingKind != nil) == inEditor },
+            set: { if !$0 { pendingSelection = nil } }
+        )
+    }
+
+    @ViewBuilder
+    private func unsavedChangesActions(_ pending: PendingSelection) -> some View {
+        Button("Discard \(pending.modified) change(s) and switch", role: .destructive) {
+            Task { await presets.select(kind: pending.kind, name: pending.name) }
+        }
+        Button("Transfer \(pending.modified) change(s)") {
+            Task {
+                await presets.selectTransferringModifications(
+                    kind: pending.kind, name: pending.name)
+            }
+        }
+        Button("Keep editing", role: .cancel) {}
+    }
+
+    private func unsavedChangesMessage(_ pending: PendingSelection) -> some View {
+        Text("The current preset has \(pending.modified) modified setting(s). Save them as a user preset from the preset menu first, discard them, or transfer them onto the new preset.")
     }
 
     private func setMode(_ filter: SettingsModeFilter, for kind: PresetKind) {
@@ -503,7 +776,7 @@ struct PrepareTabView: View {
         case .filament: filamentMode = filter.rawValue
         case .process: processMode = filter.rawValue
         }
-        if kind == activeKind { activePage = nil }
+        if kind == .process { activePage = nil } else { editorPage = nil }
     }
 
     /// Cross-kind search jump (board cycle-0.15): reveal the owning kind +
@@ -517,41 +790,20 @@ struct PrepareTabView: View {
            !ConfigSchema.isVisible(mode: option.mode ?? 0, filter: filter) {
             setMode(.expert, for: kind)
         }
-        activeKind = kind
-        activePage = page
+        if kind == .process {
+            activePage = page
+        } else {
+            // Printer and filament settings live in their own sheet.
+            editorPage = page
+            editingKind = kind
+        }
         search = ""
     }
 
-    /// Kind buttons SWITCH THE PAGE (the pill drives the main view); each
-    /// page carries its own expandable categorized preset list.
-    private func kindButton(_ kind: PresetKind, symbol: String, label: String) -> some View {
-        let active = activeKind == kind
-        return Button {
-            activeKind = kind
-            activePage = nil
-        } label: {
-            ChromeToolLabel(symbol: symbol, label: label)
-                .foregroundStyle(active ? Color.white : Color.primary)
-                .background(
-                    active ? Color.accentColor : Color.clear,
-                    in: RoundedRectangle(cornerRadius: 10)
-                )
-        }
-        .buttonStyle(.plain)
-    }
-
     private func presetList(for kind: PresetKind) -> [PresetEntry] {
-        // Setup-wizard visibility first (desktop installed sets), then the
-        // compatibility filter for filament/process.
-        let visible = presets.visibleEntries(for: kind)
-        switch kind {
-        case .machine:
-            return visible
-        case .filament:
-            return visible
-        case .process:
-            return showAllProcesses ? visible : visible.filter(\.isCompatible)
-        }
+        // Setup-wizard visibility (desktop installed sets); the chooser
+        // itself hides or reveals incompatible entries.
+        presets.visibleEntries(for: kind)
     }
 
     private func currentPreset(for kind: PresetKind) -> String {
@@ -578,62 +830,79 @@ struct PrepareTabView: View {
         }
     }
 
-    /// The active kind's settings pages as scrollable chips in the pill
-    /// (process: Quality / Strength / Support …).
+    /// One kind's settings pages as a row of desktop tabs (process:
+    /// Quality / Strength / Speed / Support …), the selected one underlined.
     @ViewBuilder
-    private var pageChips: some View {
+    private func pageTabs(_ kind: PresetKind, selection: Binding<String?>) -> some View {
         switch SettingsPageModel.build(
-            kind: activeKind,
-            edited: presets.editedConfigs[activeKind] ?? [:],
-            modified: presets.modifiedKeys(in: activeKind),
-            filter: modeFilter,
+            kind: kind,
+            edited: presets.editedConfigs[kind] ?? [:],
+            modified: presets.modifiedKeys(in: kind),
+            filter: mode(for: kind),
             search: ""
         ) {
         case .success(let pages):
-            ForEach(pages) { page in
-                Button {
-                    activePage = page.title
-                } label: {
-                    Text(page.title)
-                        .font(.caption.weight(.medium))
-                        .lineLimit(1)
-                        .padding(.horizontal, 10)
-                        .frame(height: 36)
-                        .background(
-                            activePage == page.title
-                                ? Color.accentColor.opacity(0.18) : Color(.secondarySystemBackground),
-                            in: Capsule()
-                        )
-                        .foregroundStyle(activePage == page.title ? Color.accentColor : Color.primary)
+            let current = selection.wrappedValue ?? pages.first?.title
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 0) {
+                    ForEach(pages) { page in
+                        let selected = current == page.title
+                        Button {
+                            selection.wrappedValue = page.title
+                        } label: {
+                            Text(page.title)
+                                .font(.footnote.weight(selected ? .semibold : .regular))
+                                .lineLimit(1)
+                                .foregroundStyle(
+                                    selected ? DesktopTheme.accentText : Color.white.opacity(0.72)
+                                )
+                                .padding(.horizontal, 9)
+                                .frame(height: 38)
+                                .overlay(alignment: .bottom) {
+                                    Rectangle()
+                                        .fill(selected ? DesktopTheme.accent : Color.clear)
+                                        .frame(height: 2)
+                                }
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
                 }
-                .buttonStyle(.plain)
+            }
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(DesktopTheme.separator).frame(height: 1)
             }
         case .failure:
             EmptyView()
         }
     }
 
-    /// The pill drives the main view: ONE page per kind (user spec).
-    /// Printer: current selection + categorized list + plate type + volume +
-    ///   settings (defaults to the first page, e.g. Basic information).
-    /// Filament / Process: their categorized list + their settings.
-    private var settingsList: some View {
+    /// The scrolling part of the sidebar: the process settings of the
+    /// selected page (or cross-kind search results). `includeHeader` puts
+    /// the Printer / Filament / Process blocks at the top of the same
+    /// scroll (compact width).
+    private func settingsList(includeHeader: Bool) -> some View {
         List {
-            if trimmedSearch.isEmpty {
-                switch activeKind {
-                case .machine:
-                    presetPickerSection(.machine)
-                    printerInfoSection
-                    settingsSections(.machine)
-                case .filament:
-                    presetPickerSection(.filament)
-                    filamentActionsSection
-                    settingsSections(.filament)
-                case .process:
-                    presetPickerSection(.process)
-                    processActionsSection
-                    settingsSections(.process)
+            if includeHeader {
+                Section {
+                    sidebarHeader
+                        .listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 6, trailing: 12))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                 }
+            }
+            if trimmedSearch.isEmpty {
+                let modified = presets.modifiedKeys(in: .process).count
+                if modified > 0 {
+                    Section {
+                        Button("Reset \(modified) modified process settings") {
+                            Task { await presets.resetKind(.process) }
+                        }
+                        .font(.caption)
+                    }
+                }
+                settingsSections(.process, page: $activePage)
 
                 Section {
                     NavigationLink {
@@ -645,9 +914,9 @@ struct PrepareTabView: View {
                     sliceFooter
                 }
             } else {
-                // Board cycle-0.15: cross-kind search — while the query is
-                // non-empty, grouped results across ALL THREE kinds replace
-                // the per-page filter; tapping jumps to kind + page.
+                // Cross-kind search: while the query is non-empty, grouped
+                // results across ALL THREE kinds replace the page; tapping
+                // one jumps to its kind and page.
                 SettingsSearchResults(
                     presets: presets,
                     query: trimmedSearch,
@@ -655,6 +924,8 @@ struct PrepareTabView: View {
                 )
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(DesktopTheme.panelBackground)
     }
 
     private var trimmedSearch: String {
@@ -848,39 +1119,14 @@ struct PrepareTabView: View {
         .disabled(presets.isSelecting)
     }
 
-    private var processActionsSection: some View {
-        Section("Process") {
-            Toggle("Show incompatible processes", isOn: $showAllProcesses)
-                .font(.caption)
-            HStack {
-                Text("Process preset")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                PresetActionsMenu(kind: .process)
-                    .font(.caption)
-            }
-            let modified = presets.modifiedKeys(in: .process).count
-            if modified > 0 {
-                Button("Reset \(modified) modified process settings") {
-                    Task { await presets.resetKind(.process) }
-                }
-                .font(.caption)
-            }
-        }
-    }
-
-    private func settingsSections(_ kind: PresetKind) -> some View {
+    private func settingsSections(_ kind: PresetKind, page: Binding<String?>) -> some View {
         SettingsPagesSections(
             kind: kind,
             filter: mode(for: kind),
-            // Search routes through the cross-kind results list above; the
-            // page itself always renders unfiltered here.
+            // Search routes through the cross-kind results list; the page
+            // itself always renders unfiltered here.
             search: "",
-            externalSelectedPage: Binding(
-                get: { activePage },
-                set: { activePage = $0 }
-            )
+            externalSelectedPage: page
         )
     }
 

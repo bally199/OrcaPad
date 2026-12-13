@@ -1176,60 +1176,7 @@ struct PlateTabView: View {
                     guard let engine = environment.presets.engineForSlicing else { return }
                     Task { await document.orientAll(presets: engine) }
                 }
-                // Desktop keeps Slice on the main plater toolbar — the whole
-                // import/arrange/transform loop lives in this tab, and a
-                // tab switch should not be part of every iteration.
-                if environment.slicing.isSlicing {
-                    Button {
-                        environment.slicing.cancel()
-                    } label: {
-                        HStack(spacing: 6) {
-                            ProgressView(
-                                value: Double(environment.slicing.progress?.percent ?? 0),
-                                total: 100
-                            )
-                            .frame(width: 56)
-                            Image(systemName: "xmark.circle.fill")
-                        }
-                        .frame(height: 44)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Cancel slicing")
-                } else {
-                    Menu {
-                        Button {
-                            Task {
-                                await environment.slicing.run(
-                                    document: document, presets: environment.presets)
-                            }
-                        } label: {
-                            Label("Slice plate", systemImage: "scissors")
-                        }
-                        if document.plates.count > 1 {
-                            Button {
-                                Task {
-                                    await environment.slicing.runAll(
-                                        document: document, presets: environment.presets)
-                                }
-                            } label: {
-                                Label("Slice all plates", systemImage: "square.stack.3d.up.fill")
-                            }
-                        }
-                    } label: {
-                        ChromeToolLabel(symbol: "scissors", label: "Slice")
-                            .foregroundStyle(Color.white)
-                            .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 10))
-                    } primaryAction: {
-                        Task {
-                            await environment.slicing.run(
-                                document: document, presets: environment.presets)
-                        }
-                    }
-                    .disabled(
-                        document.scene?.objects.isEmpty != false ||
-                            document.isBusy || environment.presets.isSelecting
-                    )
-                }
+                // Slice lives in the app's top bar (desktop: top right).
                 Divider().frame(height: 28)
                 ForEach(Array(GizmoMode.allCases.enumerated()), id: \.offset) { _, mode in
                     Button {
@@ -1266,8 +1213,13 @@ struct PlateTabView: View {
             .padding(.horizontal, 6)
         }
         .frame(height: 58)
-        .background(.ultraThinMaterial, in: Capsule())
-        .clipShape(Capsule())
+        // Desktop toolbar strip: a flat bar, not a floating capsule.
+        .background(DesktopTheme.barBackground, in: RoundedRectangle(cornerRadius: 9))
+        .overlay(
+            RoundedRectangle(cornerRadius: 9)
+                .strokeBorder(DesktopTheme.separator, lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 9))
     }
 
     private func duplicateSelection() {

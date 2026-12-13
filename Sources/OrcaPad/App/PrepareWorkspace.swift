@@ -66,9 +66,7 @@ struct PrepareWorkspace: View {
             PrepareTabView()
                 .opacity(!isRegular && panelLevel == .collapsed ? 0 : 1)
         }
-        // The settings list is black; carry that under the home indicator
-        // instead of letting the shell colour show through as a band.
-        .background(Color.black.ignoresSafeArea(edges: .bottom))
+        .background(DesktopTheme.panelBackground)
         .overlay(alignment: isRegular ? .trailing : .top) {
             Rectangle()
                 .fill(DesktopTheme.separator)

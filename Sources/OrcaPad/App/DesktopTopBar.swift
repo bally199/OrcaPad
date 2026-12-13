@@ -5,7 +5,8 @@ import SwiftUI
 
 /// The desktop application's top bar: one row of page tabs
 /// (Home / Prepare / Preview / Device), the selected one underlined in the
-/// accent colour. Replaces the phone-style bottom tab bar.
+/// accent colour, and the Slice action on the right. Replaces the
+/// phone-style bottom tab bar.
 struct DesktopTopBar: View {
     @Binding var selection: AppTab
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -33,7 +34,9 @@ struct DesktopTopBar: View {
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(selection == tab ? .isSelected : [])
             }
-            Spacer(minLength: 0)
+            Spacer(minLength: 4)
+            TopBarSliceButton()
+                .padding(.trailing, 4)
         }
         .padding(.horizontal, 8)
         .frame(maxWidth: .infinity)
