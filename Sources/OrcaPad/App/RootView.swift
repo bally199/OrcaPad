@@ -3,21 +3,38 @@
 
 import SwiftUI
 
-enum AppTab: Hashable {
-    case plate
+/// The desktop application's pages, in top-bar order. Prepare is the 3D
+/// plate with the printer / filament / process sidebar (desktop "Prepare").
+enum AppTab: String, Hashable, CaseIterable {
+    case home
     case prepare
     case preview
     case device
+
+    var title: String {
+        switch self {
+        case .home: return "Home"
+        case .prepare: return "Prepare"
+        case .preview: return "Preview"
+        case .device: return "Device"
+        }
+    }
 }
 
-/// App root: the four-tab glass shell (Plate / Prepare / Preview / Device)
-/// with a debug status overlay that is hidden by default and toggled by
-/// pressing the Device tab button five times in quick succession. Tab
-/// content is presentation-only; orchestration lives in AppEnvironment.
+/// App root: the desktop-style shell — a top bar of pages
+/// (Home / Prepare / Preview / Device) over the selected page — with a debug
+/// status overlay that is hidden by default and toggled by pressing the
+/// Device tab five times in quick succession. Page content is
+/// presentation-only; orchestration lives in AppEnvironment.
+///
+/// The pages still live in a TabView (bar hidden): it keeps each page's
+/// state while another is shown and takes hidden pages' Metal views off
+/// screen, exactly as before.
 struct RootView: View {
     @Environment(AppEnvironment.self) private var environment
     @Environment(\.scenePhase) private var scenePhase
-    @State private var selectedTab: AppTab = .plate
+    @State private var selectedTab: AppTab = RootView.initialTab
+    @State private var newProjectConfirmation = false
     @State private var showDebugOverlay = false
     @State private var devicePresses: [Date] = []
     /// Tip of the Day (app.tips): shown ONCE per launch when enabled.
@@ -33,20 +50,52 @@ struct RootView: View {
     private static let debugTogglePresses = 5
     private static let debugToggleWindow: TimeInterval = 3
 
+    /// The page shown at launch: Home, like the desktop application. A
+    /// launch argument (`-orcapad.initialTab prepare`) overrides it — used by
+    /// the CI simulator screenshots.
+    private static var initialTab: AppTab {
+        UserDefaults.standard.string(forKey: "orcapad.initialTab")
+            .flatMap(AppTab.init(rawValue:)) ?? .home
+    }
+
     var body: some View {
-        TabView(selection: tabSelection) {
-            PlateTabView()
-                .tabItem { Label("Plate", systemImage: "square.3.layers.3d") }
-                .tag(AppTab.plate)
-            PrepareTabView()
-                .tabItem { Label("Prepare", systemImage: "slider.horizontal.3") }
-                .tag(AppTab.prepare)
-            PreviewTabView()
-                .tabItem { Label("Preview", systemImage: "eye") }
-                .tag(AppTab.preview)
-            DeviceTabView()
-                .tabItem { Label("Device", systemImage: "printer") }
-                .tag(AppTab.device)
+        VStack(spacing: 0) {
+            DesktopTopBar(selection: tabSelection)
+            TabView(selection: $selectedTab) {
+                HomeView(
+                    isActive: selectedTab == .home,
+                    onNewProject: { requestNewProject() },
+                    onOpenProject: { url in requestOpenProject(url) },
+                    onImportModels: { urls in importModels(urls) }
+                )
+                .toolbar(.hidden, for: .tabBar)
+                .tabItem { Label("Home", systemImage: "house") }
+                .tag(AppTab.home)
+                PrepareWorkspace()
+                    .toolbar(.hidden, for: .tabBar)
+                    .tabItem { Label("Prepare", systemImage: "square.3.layers.3d") }
+                    .tag(AppTab.prepare)
+                PreviewTabView()
+                    .toolbar(.hidden, for: .tabBar)
+                    .tabItem { Label("Preview", systemImage: "eye") }
+                    .tag(AppTab.preview)
+                DeviceTabView()
+                    .toolbar(.hidden, for: .tabBar)
+                    .tabItem { Label("Device", systemImage: "printer") }
+                    .tag(AppTab.device)
+            }
+        }
+        .background(DesktopTheme.barBackground.ignoresSafeArea())
+        .confirmationDialog(
+            "Start a new project?",
+            isPresented: $newProjectConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Discard current plate", role: .destructive) {
+                Task { await startNewProject() }
+            }
+        } message: {
+            Text("A new project removes the objects on the plate. Unsaved changes are lost.")
         }
         .overlay(alignment: .topLeading) {
             if showDebugOverlay { statusOverlay }
@@ -147,7 +196,7 @@ struct RootView: View {
         defer { if secured { url.stopAccessingSecurityScopedResource() } }
         guard url.pathExtension.lowercased() == "3mf" else {
             Task {
-                selectedTab = .plate
+                selectedTab = .prepare
                 if !environment.document.isReady {
                     await environment.bootstrap()
                 }
@@ -168,8 +217,54 @@ struct RootView: View {
         }
     }
 
+    // MARK: Home page actions
+
+    /// Home ▸ New project: confirm first when the plate holds objects.
+    private func requestNewProject() {
+        if environment.document.scene?.objects.isEmpty == false {
+            newProjectConfirmation = true
+        } else {
+            Task { await startNewProject() }
+        }
+    }
+
+    private func startNewProject() async {
+        await environment.document.newProject(bed: environment.presets.printVolume)
+        selectedTab = .prepare
+    }
+
+    /// Home ▸ Open project / a recent project: same replace-confirmation as
+    /// Open-in and the File menu.
+    private func requestOpenProject(_ url: URL) {
+        if environment.document.scene?.objects.isEmpty == false {
+            openInProjectURL = url
+        } else {
+            Task { await openProject(url) }
+        }
+    }
+
+    /// Home ▸ Import model / a recent model: sequential imports onto the
+    /// working plate (one undo step each), then show the plate.
+    private func importModels(_ urls: [URL]) {
+        Task {
+            selectedTab = .prepare
+            if !environment.document.isReady {
+                await environment.bootstrap()
+            }
+            guard environment.document.isReady else { return }
+            for url in urls {
+                let center = environment.document.currentPlateCenter
+                    ?? environment.presets.printVolume.map {
+                        SIMD2($0.centerX, $0.centerY)
+                    }
+                    ?? .zero
+                await environment.document.importModel(from: url, bedCenter: center)
+            }
+        }
+    }
+
     private func openProject(_ url: URL) async {
-        selectedTab = .plate
+        selectedTab = .prepare
         await environment.openProject(url)
         if let volume = environment.presets.printVolume {
             await environment.document.syncBed(volume)

@@ -1,0 +1,284 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 OrcaPad contributors
+
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// The desktop Home page: start a project (new / open / import), reopen a
+/// recent one, and the account card. Presentation only — every action is
+/// handed to the root view, which owns tab switching and the
+/// replace-current-plate confirmation.
+struct HomeView: View {
+    @Environment(AppEnvironment.self) private var environment
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.openURL) private var openURL
+
+    /// True while Home is the selected page (the recent list re-reads the
+    /// Projects folder each time the page is shown).
+    let isActive: Bool
+    let onNewProject: () -> Void
+    let onOpenProject: (URL) -> Void
+    let onImportModels: ([URL]) -> Void
+
+    private enum ImportMode { case project, models }
+
+    @State private var importMode: ImportMode = .project
+    @State private var importPresented = false
+    @State private var recentProjects: [URL] = []
+
+    private static let projectTypes: [UTType] =
+        [UTType(filenameExtension: "3mf", conformingTo: .data)].compactMap { $0 }
+    private static let modelTypes: [UTType] =
+        ["stl", "obj", "amf", "3mf"].compactMap { UTType(filenameExtension: $0, conformingTo: .data) }
+    private static let manualURL = URL(string: "https://www.orcaslicer.com/wiki")
+
+    var body: some View {
+        Group {
+            if sizeClass == .regular {
+                HStack(spacing: 0) {
+                    sideColumn
+                        .frame(width: 280)
+                        .background(DesktopTheme.panelBackground)
+                    Rectangle().fill(DesktopTheme.separator).frame(width: 1)
+                    ScrollView { mainColumn.padding(24) }
+                }
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        mainColumn
+                        accountCard
+                        manualLink
+                    }
+                    .padding(16)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(DesktopTheme.canvasBackground.ignoresSafeArea())
+        .fileImporter(
+            isPresented: $importPresented,
+            allowedContentTypes: importMode == .project ? Self.projectTypes : Self.modelTypes,
+            allowsMultipleSelection: importMode == .models,
+            onCompletion: handleImport
+        )
+        .onAppear { reloadRecents() }
+        .onChange(of: isActive) { _, active in
+            if active { reloadRecents() }
+        }
+    }
+
+    // MARK: Columns
+
+    private var sideColumn: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            accountCard
+            manualLink
+            Spacer(minLength: 0)
+        }
+        .padding(16)
+    }
+
+    private var mainColumn: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            actions
+            recentProjectsSection
+            recentModelsSection
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // MARK: Account
+
+    private var accountCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Orca Cloud")
+                .font(.headline)
+            Text("Sign-in and profile sync are not available in this build yet.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Sign in") {}
+                .buttonStyle(.borderedProminent)
+                .tint(DesktopTheme.accent)
+                .disabled(true)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(DesktopTheme.cardBackground, in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    @ViewBuilder
+    private var manualLink: some View {
+        if let url = Self.manualURL {
+            Button {
+                openURL(url)
+            } label: {
+                Label("User manual", systemImage: "book")
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    // MARK: Start actions
+
+    private var actions: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) { actionButtons }
+            VStack(alignment: .leading, spacing: 10) { actionButtons }
+        }
+    }
+
+    @ViewBuilder
+    private var actionButtons: some View {
+        Button {
+            onNewProject()
+        } label: {
+            Label("New project", systemImage: "plus")
+                .frame(minHeight: 32)
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(DesktopTheme.accent)
+
+        Button {
+            importMode = .project
+            importPresented = true
+        } label: {
+            Label("Open project", systemImage: "folder")
+                .frame(minHeight: 32)
+        }
+        .buttonStyle(.bordered)
+
+        Button {
+            importMode = .models
+            importPresented = true
+        } label: {
+            Label("Import model", systemImage: "square.and.arrow.down")
+                .frame(minHeight: 32)
+        }
+        .buttonStyle(.bordered)
+    }
+
+    // MARK: Recents
+
+    private var recentProjectsSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Recently opened")
+                .font(.title3.weight(.semibold))
+            if recentProjects.isEmpty {
+                Text("Projects you save appear here.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            } else {
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 170, maximum: 240), spacing: 14)],
+                    alignment: .leading,
+                    spacing: 14
+                ) {
+                    ForEach(recentProjects, id: \.absoluteString) { url in
+                        Button {
+                            onOpenProject(url)
+                        } label: {
+                            projectCard(url)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    private func projectCard(_ url: URL) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ZStack {
+                Rectangle().fill(Color.white.opacity(0.06))
+                Image(systemName: "cube.transparent")
+                    .font(.system(size: 34, weight: .light))
+                    .foregroundStyle(.secondary)
+            }
+            .frame(height: 104)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(url.deletingPathExtension().lastPathComponent)
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
+                if let date = Self.modificationDate(of: url) {
+                    Text(date, format: .relative(presentation: .named))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(DesktopTheme.cardBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .contentShape(RoundedRectangle(cornerRadius: 10))
+    }
+
+    @ViewBuilder
+    private var recentModelsSection: some View {
+        let models = environment.document.recentModels
+        if !models.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Recent models")
+                    .font(.title3.weight(.semibold))
+                ForEach(models) { file in
+                    Button {
+                        onImportModels([file.url])
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "cube")
+                                .foregroundStyle(.secondary)
+                            Text(file.url.lastPathComponent)
+                                .lineLimit(1)
+                            Spacer(minLength: 8)
+                            Text(file.date, format: .relative(presentation: .named))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    // MARK: Actions
+
+    private func reloadRecents() {
+        recentProjects = EnginePaths.recentProjects(limit: 12)
+    }
+
+    private static func modificationDate(of url: URL) -> Date? {
+        do {
+            return try url.resourceValues(forKeys: [.contentModificationDateKey])
+                .contentModificationDate
+        } catch {
+            // The card simply shows no date for a file that vanished or
+            // cannot be read; opening it reports the real failure.
+            return nil
+        }
+    }
+
+    private func handleImport(_ result: Result<[URL], any Error>) {
+        switch result {
+        case .success(let urls):
+            switch importMode {
+            case .project:
+                guard let url = urls.first else { return }
+                onOpenProject(url)
+            case .models:
+                guard !urls.isEmpty else { return }
+                onImportModels(urls)
+            }
+        case .failure(let error):
+            environment.status.report(
+                .document,
+                failure: AppFailure.wrap(error, operation: "choose file from Home")
+            )
+        }
+    }
+}
