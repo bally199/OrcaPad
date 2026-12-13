@@ -4,8 +4,14 @@
 # Sideload pipeline: an UNSIGNED IPA for your own devices, with no Apple
 # account, certificate or secret anywhere in the repository.
 #   verify    Linux: architecture audit + parity check (no Apple tooling)
+#   engine    macOS: the engine xcframework (device + simulator slices) built
+#             with Xcode's toolchain (Bridge/build-xcframework.sh); skipped
+#             through a cache when no engine input changed
 #   sideload  macOS: XcodeGen project -> xcodebuild archive with signing off
 #             -> checks -> Payload zip (Distribution/build-sideload.sh)
+#   screens   macOS: simulator build launched on an iPad and an iPhone
+#             simulator; screenshots attached to the run
+#             (Distribution/sim-screenshots.sh)
 #
 # Runs on every push to main / dev/** and on demand (Actions > Sideload
 # build > Run workflow). The IPA is attached to the run as an artifact;
@@ -13,8 +19,8 @@
 # can be downloaded straight onto the device. Install it with AltStore,
 # SideStore, Sideloadly, TrollStore or your own signing.
 #
-# The engine is NOT rebuilt here: the app links the committed
-# Prebuilt/OrcaBridgeCore.xcframework (see Bridge/build-core.sh).
+# The app links the xcframework built by the engine job, not the committed
+# Prebuilt/ archive (that one stays the Linux dev-box reference build).
 #
 # Optional repository variable MACOS_RUNNER overrides the macOS image label.
 name: Sideload build
@@ -66,9 +72,64 @@ jobs:
       - name: Parity check
         run: python3 Bridge/tools/parity-check.py --check
 
+  engine:
+    name: Engine xcframework
+    runs-on: ${{ vars.MACOS_RUNNER || 'macos-latest' }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # the submodule is fetched only on a cache miss
+      - name: Select the newest Xcode on the image
+        run: ./.github/scripts/select-xcode.sh
+      - name: Engine cache key
+        id: key
+        run: |
+          xcode="$(xcodebuild -version | awk 'NR==2 {print $3}')"
+          pin="$(git rev-parse HEAD:upstream/orcaslicer)"
+          echo "key=engine-v1-$xcode-$pin-${{ hashFiles('Bridge/engine-cxx/**', 'Bridge/shim/**', 'Bridge/engine-sources.sh', 'Bridge/build-core.sh', 'Bridge/build-xcframework.sh', 'Bridge/tools/fetch-host-headers.sh', 'Bridge/tools/gen_nlopt.py') }}" >> "$GITHUB_OUTPUT"
+      - name: Restore a previously built xcframework
+        id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: engine-out/OrcaBridgeCore.xcframework
+          key: ${{ steps.key.outputs.key }}
+      - name: Fetch the pinned engine sources
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: git submodule update --init --depth 1 upstream/orcaslicer
+      - name: Install build tools
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          brew install bash ccache gmp mpfr
+          "$(brew --prefix)/bin/bash" --version | head -1
+      - name: Restore the compiler cache
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-${{ github.run_id }}
+          restore-keys: ccache-
+      - name: Build the device and simulator slices
+        if: steps.cache.outputs.cache-hit != 'true'
+        timeout-minutes: 120
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/ccache
+          CCACHE_MAXSIZE: 2G
+          ORCAPAD_CC_LAUNCHER: ccache
+        run: |
+          "$(brew --prefix)/bin/bash" ./Bridge/build-xcframework.sh "$PWD/engine-out"
+          ccache --show-stats | head -20
+      - name: Attach the xcframework to this run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: engine-xcframework
+          path: engine-out/OrcaBridgeCore.xcframework
+          if-no-files-found: error
+          retention-days: 7
+
   sideload:
     name: Unsigned IPA
-    needs: verify
+    needs: [verify, engine]
     runs-on: ${{ vars.MACOS_RUNNER || 'macos-latest' }}
     timeout-minutes: 90
     permissions:
@@ -76,17 +137,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false # no submodule: the app links Prebuilt/
+          persist-credentials: false
       - name: Select the newest Xcode on the image
-        run: |
-          newest="$(ls -d /Applications/Xcode_*.app 2>/dev/null |
-                    grep -Eiv 'beta|rc' | sort -V | tail -1)"
-          [ -n "$newest" ] || newest="$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
-          [ -d "$newest" ] || { echo "::error::no Xcode on this image"; exit 1; }
-          echo "using $newest"
-          sudo xcode-select -s "$newest/Contents/Developer"
-          xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
+        run: ./.github/scripts/select-xcode.sh
+      - name: Remove the committed engine archive
+        run: rm -rf Prebuilt/OrcaBridgeCore.xcframework
+      - name: Use the engine built by this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: engine-xcframework
+          path: Prebuilt/OrcaBridgeCore.xcframework
       - name: Install XcodeGen ${{ env.XCODEGEN_VERSION }}
         run: |
           curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
@@ -133,3 +193,42 @@ jobs:
               --prerelease --title "OrcaPad $GITHUB_REF_NAME (unsigned sideload build)" \
               --notes-file "$notes"
           fi
+
+  screens:
+    name: Simulator screenshots
+    needs: engine
+    runs-on: ${{ vars.MACOS_RUNNER || 'macos-latest' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select the newest Xcode on the image
+        run: ./.github/scripts/select-xcode.sh
+      - name: Remove the committed engine archive
+        run: rm -rf Prebuilt/OrcaBridgeCore.xcframework
+      - name: Use the engine built by this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: engine-xcframework
+          path: Prebuilt/OrcaBridgeCore.xcframework
+      - name: Install XcodeGen ${{ env.XCODEGEN_VERSION }}
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
+          echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          ditto -x -k "$RUNNER_TEMP/xcodegen.zip" "$RUNNER_TEMP"
+      - name: Build, launch and capture
+        timeout-minutes: 45
+        env:
+          XCODEGEN: ${{ runner.temp }}/xcodegen/bin/xcodegen
+          OUT_DIR: ${{ runner.temp }}/screens
+        run: ./Distribution/sim-screenshots.sh
+      - name: Attach the screenshots to this run
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: simulator-screenshots
+          path: ${{ runner.temp }}/screens
+          if-no-files-found: warn
+          retention-days: 14
