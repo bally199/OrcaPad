@@ -83,7 +83,11 @@ capture() {
     if [ "$orientation" = landscape ]; then
         sips -r 90 "$shot" >/dev/null
     fi
-    if limited 30 xcrun simctl spawn "$udid" launchctl list | grep -q "$BUNDLE_ID"; then
+    # (Listed into a variable first: grep -q closing a pipe early would fail
+    # the pipeline under pipefail and report a running app as crashed.)
+    local services
+    services="$(limited 30 xcrun simctl spawn "$udid" launchctl list 2>/dev/null || true)"
+    if grep -q "$BUNDLE_ID" <<< "$services"; then
         echo "$label/$tab ($orientation): app still running after ${SETTLE}s"
     else
         echo "::warning::$label/$tab ($orientation): the app is not running ${SETTLE}s after launch (crash?)"
