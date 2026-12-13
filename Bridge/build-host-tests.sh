@@ -29,6 +29,8 @@ CFLAGS=(
     # platform shims (boost/log, boost/nowide, tbb, occt stub).
     -I"$ROOT/Bridge/shim-host"
     -I"$ROOT/Bridge/shim" -I"$ROOT/Bridge/shim/occt-stub"
+    # real oneTBB (Bridge/engine-sources.sh), resumable tasks off
+    -I"$ROOT/Bridge/cache/oneTBB/include" -D__TBB_RESUMABLE_TASKS=0
     -I"$SRC" -I"$SRC/libslic3r" -I"$BUILD/gen"
     -I"$DEPS" -I"$DEPS/admesh"
     -I"$DEPS/qhull/src"
@@ -160,6 +162,11 @@ run_jobs_parallel() {
     return 0
 }
 
+# x86 hosts: oneTBB's TSX and waitpkg code paths need their instruction-set
+# flags (oneTBB's own CMake adds the same two).
+case "$(uname -m)" in
+    x86_64|amd64) export ORCAPAD_TBB_ARCH_FLAGS="-mrtm -mwaitpkg" ;;
+esac
 source "$ROOT/Bridge/engine-sources.sh"
 engine_fetch_deps
 
@@ -192,7 +199,7 @@ HOST_ARCHIVE="$BUILD/libengine-host.a"
 rm -f "$HOST_ARCHIVE"
 ar rcs "$HOST_ARCHIVE" "${OBJS[@]}"
 "$CXX" -o "$OUT" "$OBJ/contract_tests.o" "$HOST_ARCHIVE" \
-    -lpthread -lm -lgmp -lmpfr -latomic
+    -lpthread -ldl -lm -lgmp -lmpfr -latomic
 file "$OUT"
 
 # --- run ---

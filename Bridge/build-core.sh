@@ -61,6 +61,8 @@ CFLAGS=(
     # ORDER MATTERS: shims FIRST so adapter headers (boost/log, boost/nowide,
     # tbb, openssl, occt) win over symlinked real boost headers in gen/.
     -I"$ROOT/Bridge/shim" -I"$ROOT/Bridge/shim/occt-stub"
+    # real oneTBB (Bridge/engine-sources.sh), resumable tasks off
+    -I"$ROOT/Bridge/cache/oneTBB/include" -D__TBB_RESUMABLE_TASKS=0
     -I"$SRC" -I"$SRC/libslic3r" -I"$BUILD/gen"
     -I"$DEPS" -I"$DEPS/admesh"
     -I"$DEPS/qhull/src"

@@ -194,6 +194,22 @@ engine_sources() {
             "$ROOT/Bridge/cache/boost-thread-1.90/src/$f.cpp"
     done
 
+    # oneTBB — the real scheduler, so the engine slices on every core like
+    # the desktop build (the earlier serial stand-in headers are retired).
+    # EXACT source list of oneTBB's src/tbb/CMakeLists.txt; defines are its
+    # static-library set. ORCAPAD_TBB_ARCH_FLAGS carries the x86-only
+    # -mrtm/-mwaitpkg the host test build needs (empty for arm64 targets).
+    local TBB="$ROOT/Bridge/cache/oneTBB"
+    local TBBF="-D__TBB_BUILD -D__TBB_DYNAMIC_LOAD_ENABLED=0 -D__TBB_SOURCE_DIRECTLY_INCLUDED=1 -D__TBB_SKIP_DEPENDENCY_SIGNATURE_VERIFICATION=1${ORCAPAD_TBB_ARCH_FLAGS:+ $ORCAPAD_TBB_ARCH_FLAGS}"
+    for f in address_waiter allocator arena arena_slot concurrent_bounded_queue \
+             dynamic_link exception governor global_control itt_notify main market \
+             tcm_adaptor misc misc_ex observer_proxy parallel_pipeline private_server \
+             profiling rml_tbb rtm_mutex rtm_rw_mutex semaphore small_object_pool task \
+             task_dispatcher task_group_context thread_dispatcher \
+             thread_request_serializer threading_control version queuing_rw_mutex; do
+        printf 'cxx\t%s\t%s\n' "$TBB/src/tbb/$f.cpp" "$TBBF"
+    done
+
     # adapter stubs (STEP/DRC/SVG — loud throws, upstream untouched)
     printf 'cxx\t%s\n' "$ROOT/Bridge/engine-cxx/format_stubs.cpp"
     # real thumbnail parse/encode (PNG via miniz, QOI vendored; JPEG hits the
@@ -229,6 +245,25 @@ engine_fetch_deps() {
     fi
     [ -f "$ROOT/Bridge/cache/cereal/include/cereal/access.hpp" ] ||
         { echo "FATAL: cereal fetch failed" >&2; return 1; }
+    # oneTBB v2022.3.0, pinned by commit. One local change to the fetched
+    # copy: __TBB_RESUMABLE_TASKS becomes overridable, and both builds
+    # compile with it OFF (the engine never suspends tasks, and the feature
+    # needs ucontext, which iOS does not offer to apps).
+    local TBB_COMMIT=f1862f38f83568d96e814e469ab61f88336cc595
+    if [ ! -f "$ROOT/Bridge/cache/oneTBB/src/tbb/arena.cpp" ]; then
+        echo "==> fetching oneTBB v2022.3.0 into Bridge/cache/" >&2
+        rm -rf "$ROOT/Bridge/cache/oneTBB"
+        git clone -q --depth 1 -b v2022.3.0 https://github.com/uxlfoundation/oneTBB \
+            "$ROOT/Bridge/cache/oneTBB"
+    fi
+    [ "$(git -C "$ROOT/Bridge/cache/oneTBB" rev-parse HEAD)" = "$TBB_COMMIT" ] ||
+        { echo "FATAL: Bridge/cache/oneTBB is not oneTBB v2022.3.0 ($TBB_COMMIT)" >&2; return 1; }
+    local TBB_CONFIG="$ROOT/Bridge/cache/oneTBB/include/oneapi/tbb/detail/_config.h"
+    if ! grep -q '^#ifndef __TBB_RESUMABLE_TASKS$' "$TBB_CONFIG"; then
+        perl -0pi -e 's/^(#define __TBB_RESUMABLE_TASKS\s+.*)$/#ifndef __TBB_RESUMABLE_TASKS\n$1\n#endif/m' "$TBB_CONFIG"
+    fi
+    grep -q '^#ifndef __TBB_RESUMABLE_TASKS$' "$TBB_CONFIG" ||
+        { echo "FATAL: could not make __TBB_RESUMABLE_TASKS overridable in oneTBB" >&2; return 1; }
     if [ ! -f "$ROOT/Bridge/cache/boost-filesystem-1.90/src/path.cpp" ]; then
         echo "==> fetching boost.filesystem 1.90 sources into Bridge/cache/" >&2
         git clone -q --depth 1 -b boost-1.90.0 https://github.com/boostorg/filesystem \
