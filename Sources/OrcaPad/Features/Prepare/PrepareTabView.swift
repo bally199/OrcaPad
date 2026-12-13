@@ -925,6 +925,8 @@ struct PrepareTabView: View {
             }
         }
         .scrollContentBackground(.hidden)
+        .contentMargins(.top, 0, for: .scrollContent)
+        .listSectionSpacing(.compact)
         .background(DesktopTheme.panelBackground)
     }
 

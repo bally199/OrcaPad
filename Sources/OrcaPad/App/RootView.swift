@@ -88,16 +88,6 @@ struct RootView: View {
         .background(DesktopTheme.barBackground.ignoresSafeArea())
         // Desktop accent everywhere a control follows the tint.
         .tint(DesktopTheme.accent)
-        .task {
-            // CI screenshots only: `-orcapad.forceLandscape YES` turns the
-            // scene to landscape (the simulator cannot be rotated from the
-            // command line).
-            guard UserDefaults.standard.bool(forKey: "orcapad.forceLandscape") else { return }
-            let scene = UIApplication.shared.connectedScenes
-                .compactMap { $0 as? UIWindowScene }
-                .first
-            scene?.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
-        }
         .confirmationDialog(
             "Start a new project?",
             isPresented: $newProjectConfirmation,

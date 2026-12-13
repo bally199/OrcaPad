@@ -389,9 +389,13 @@ struct SettingsEditorRowView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            Text(row.key)
-                .font(.caption2.monospaced())
-                .foregroundStyle(.tertiary)
+            // Desktop shows the option key only in the tooltip: here it
+            // appears with the tooltip (tap the label), not on every row.
+            if showTooltip {
+                Text(row.key)
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.tertiary)
+            }
         }
         .contentShape(Rectangle())
         .onTapGesture { showTooltip.toggle() }

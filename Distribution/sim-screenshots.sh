@@ -13,7 +13,7 @@
 #   OUT_DIR    where screenshots and logs are written (default: <repo>/build/screens)
 #   SETTLE     seconds to wait after launch before the screenshot (default 18)
 #   TABS       pages to capture (default "home prepare preview device")
-#   LANDSCAPE_TABS  pages also captured in landscape on the iPad
+#   IPAD_ROTATION   degrees clockwise to turn iPad captures upright (default 90)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -22,7 +22,7 @@ OUT_DIR="${OUT_DIR:-$ROOT/build/screens}"
 XCODEGEN="${XCODEGEN:-$(command -v xcodegen || true)}"
 SETTLE="${SETTLE:-18}"
 TABS="${TABS:-home prepare preview device}"
-LANDSCAPE_TABS="${LANDSCAPE_TABS:-prepare home}"
+IPAD_ROTATION="${IPAD_ROTATION:-90}"
 BUNDLE_ID="ie.duz.OrcaPad"
 
 fail() { echo "::error::$*" >&2; exit 1; }
@@ -38,11 +38,17 @@ step "generating the Xcode project"
 ORCAPAD_TEAM_ID="" ORCAPAD_PROFILE_UUID="" \
     "$XCODEGEN" generate --spec "$ROOT/Distribution/project.yml" --project "$ROOT/Distribution"
 
+# The simulator cannot be rotated from the command line, and an iPad app
+# that supports every orientation ignores orientation requests. The
+# desktop-style layout is a landscape layout first, so THIS build (never the
+# shipped one) is landscape-only on iPad.
 step "building for the simulator"
 xcodebuild -project "$ROOT/Distribution/OrcaPad.xcodeproj" -scheme OrcaPadApp \
     -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
     -derivedDataPath "$WORK/dd" \
     ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+    INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad=UIInterfaceOrientationLandscapeRight \
+    INFOPLIST_KEY_UIRequiresFullScreen=YES \
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
     CODE_SIGN_IDENTITY="" CODE_SIGN_STYLE=Manual \
     DEVELOPMENT_TEAM="" PROVISIONING_PROFILE_SPECIFIER="" \
@@ -50,30 +56,26 @@ xcodebuild -project "$ROOT/Distribution/OrcaPad.xcodeproj" -scheme OrcaPadApp \
 APP="$WORK/dd/Build/Products/Debug-iphonesimulator/OrcaPad.app"
 [ -d "$APP" ] || fail "no simulator app at $APP"
 
-# capture <udid> <label> <tab> <portrait|landscape>: one cold launch on the
-# given page, then a screenshot. Launch arguments land in the app's
-# UserDefaults argument domain: no Tip of the Day sheet over the screen, the
-# page to open (RootView.initialTab) and, for landscape, a scene rotation
-# (the framebuffer stays portrait, so the image is turned afterwards).
+# capture <udid> <label> <tab>: one cold launch on the given page, then a
+# screenshot. Launch arguments land in the app's UserDefaults argument
+# domain: no Tip of the Day sheet over the screen, and the page to open
+# (RootView.initialTab). The iPad build is landscape-only (see the build
+# step) while the simulator's framebuffer stays portrait, so iPad images are
+# turned upright afterwards.
 capture() {
-    local udid="$1" label="$2" tab="$3" orientation="$4" shot
-    local args=(-tips.enabled NO -orcapad.initialTab "$tab")
-    shot="$OUT_DIR/$label-$tab.png"
-    if [ "$orientation" = landscape ]; then
-        args+=(-orcapad.forceLandscape YES)
-        shot="$OUT_DIR/$label-$tab-landscape.png"
-    fi
+    local udid="$1" label="$2" tab="$3"
+    local shot="$OUT_DIR/$label-$tab.png"
     xcrun simctl terminate "$udid" "$BUNDLE_ID" >/dev/null 2>&1 || true
-    xcrun simctl launch "$udid" "$BUNDLE_ID" "${args[@]}"
+    xcrun simctl launch "$udid" "$BUNDLE_ID" -tips.enabled NO -orcapad.initialTab "$tab"
     sleep "$SETTLE"
     xcrun simctl io "$udid" screenshot "$shot"
-    if [ "$orientation" = landscape ]; then
-        sips -r 90 "$shot" >/dev/null
+    if [ "$label" = ipad ]; then
+        sips -r "$IPAD_ROTATION" "$shot" >/dev/null
     fi
     if xcrun simctl spawn "$udid" launchctl list | grep -q "$BUNDLE_ID"; then
-        echo "$label/$tab ($orientation): app still running after ${SETTLE}s"
+        echo "$label/$tab: app still running after ${SETTLE}s"
     else
-        echo "::warning::$label/$tab ($orientation): the app is not running ${SETTLE}s after launch (crash?)"
+        echo "::warning::$label/$tab: the app is not running ${SETTLE}s after launch (crash?)"
     fi
 }
 
@@ -110,14 +112,8 @@ while IFS=$'\t' read -r label devtype runtime devname runtimename <&3; do
     xcrun simctl bootstatus "$UDID" -b >/dev/null
     xcrun simctl install "$UDID" "$APP"
     for tab in $TABS; do
-        capture "$UDID" "$label" "$tab" portrait
+        capture "$UDID" "$label" "$tab"
     done
-    if [ "$label" = ipad ]; then
-        # The desktop-style layout is a landscape layout first.
-        for tab in $LANDSCAPE_TABS; do
-            capture "$UDID" "$label" "$tab" landscape
-        done
-    fi
     xcrun simctl spawn "$UDID" log show --last 5m --style compact \
         --predicate 'process == "OrcaPad"' > "$OUT_DIR/$label-app.log" 2>&1 || true
     xcrun simctl shutdown "$UDID" || true
