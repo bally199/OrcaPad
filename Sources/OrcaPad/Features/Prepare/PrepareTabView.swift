@@ -937,6 +937,20 @@ struct PrepareTabView: View {
     /// scroll (compact width).
     private func settingsList(includeHeader: Bool) -> some View {
         List {
+            settingsListRows(includeHeader: includeHeader)
+                // Rows sit on the panel colour (a plain list would paint
+                // them with the system background).
+                .listRowBackground(DesktopTheme.panelBackground)
+        }
+        // Flat desktop rows on the panel colour, not grouped cards.
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .contentMargins(.top, 0, for: .scrollContent)
+        .background(DesktopTheme.panelBackground)
+    }
+
+    @ViewBuilder
+    private func settingsListRows(includeHeader: Bool) -> some View {
             if includeHeader {
                 Section {
                     sidebarHeader
@@ -976,12 +990,6 @@ struct PrepareTabView: View {
                     onJump: jumpToSetting
                 )
             }
-        }
-        // Flat desktop rows on the panel colour, not grouped cards.
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .contentMargins(.top, 0, for: .scrollContent)
-        .background(DesktopTheme.panelBackground)
     }
 
     private var trimmedSearch: String {
