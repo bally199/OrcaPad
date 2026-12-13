@@ -19,5 +19,5 @@ enum DesktopTheme {
     static let separator = Color(red: 60.0 / 255.0, green: 60.0 / 255.0, blue: 66.0 / 255.0)
 
     static let topBarHeight: CGFloat = 48
-    static let sidebarWidth: CGFloat = 360
+    static let sidebarWidth: CGFloat = 380
 }

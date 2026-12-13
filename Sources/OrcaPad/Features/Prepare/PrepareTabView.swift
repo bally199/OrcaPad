@@ -24,6 +24,9 @@ struct PrepareTabView: View {
     @State private var comboKind: PresetKind?
     /// The filament slot whose preset list is open.
     @State private var comboSlot: Int?
+    /// The filament slot whose colour is being edited.
+    @State private var colourSlot: Int?
+    @State private var flushPresented = false
     @State private var compareKind: PresetKind = .process
     /// Desktop Preferences parity: hide incompatible presets GLOBALLY.
     @AppStorage("presets.filterCompatible") private var filterCompatible = true
@@ -230,6 +233,36 @@ struct PrepareTabView: View {
             set: { if !$0 { editingKind = nil } }
         )) {
             presetEditorSheet
+        }
+        .sheet(isPresented: Binding(
+            get: { colourSlot != nil },
+            set: { if !$0 { colourSlot = nil } }
+        )) {
+            if let slot = colourSlot, presets.filamentSlots.indices.contains(slot) {
+                FilamentColourPicker(initial: presets.filamentSlots[slot].colour) { colour in
+                    Task { await presets.setFilamentColour(slot: slot, colour: colour) }
+                }
+                .presentationDetents([.medium])
+            }
+        }
+        .sheet(isPresented: $flushPresented) {
+            FlushingVolumesSheet(
+                slots: presets.filamentSlots,
+                editedMatrix: presets.editedConfigs[.machine]?["flush_volumes_matrix"],
+                editedMultiplier: presets.editedConfigs[.machine]?["flush_multiplier"],
+                onApply: { matrix, multiplier in
+                    Task {
+                        await presets.setValue(
+                            kind: .machine, key: "flush_volumes_matrix",
+                            serializedValue: matrix
+                        )
+                        await presets.setValue(
+                            kind: .machine, key: "flush_multiplier",
+                            serializedValue: multiplier
+                        )
+                    }
+                }
+            )
         }
         .fileImporter(
             isPresented: $importPresetPresented,
@@ -545,6 +578,18 @@ struct PrepareTabView: View {
             HStack(spacing: 2) {
                 blockTitle("Filament")
                 Spacer()
+                if presets.filamentSlots.count > 1 {
+                    // Desktop "Flushing volumes" (purge between filaments).
+                    Button {
+                        flushPresented = true
+                    } label: {
+                        Image(systemName: "drop.halffull")
+                            .frame(width: 40, height: 30)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Flushing volumes")
+                }
                 Button {
                     Task { await presets.removeFilament(slot: presets.filamentSlots.count - 1) }
                 } label: {
@@ -590,18 +635,26 @@ struct PrepareTabView: View {
         }
     }
 
+    /// The slot's number on its colour; tap to change the colour.
     private func filamentSlotBadge(index: Int, colour: String) -> some View {
-        Text("\(index + 1)")
-            .font(.caption.weight(.bold))
-            .foregroundStyle(.white)
-            .shadow(color: .black.opacity(0.7), radius: 1)
-            .frame(width: 28, height: 28)
-            .background(Color(hex: colour) ?? .gray, in: RoundedRectangle(cornerRadius: 6))
-            .overlay(
-                RoundedRectangle(cornerRadius: 6)
-                    .strokeBorder(Color.white.opacity(0.25), lineWidth: 1)
-            )
-            .accessibilityLabel("Filament \(index + 1)")
+        Button {
+            colourSlot = index
+        } label: {
+            Text("\(index + 1)")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.7), radius: 1)
+                .frame(width: 30, height: 40)
+                .background(Color(hex: colour) ?? .gray, in: RoundedRectangle(cornerRadius: 6))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .strokeBorder(Color.white.opacity(0.25), lineWidth: 1)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(presets.isSelecting)
+        .accessibilityLabel("Filament \(index + 1) colour")
     }
 
     private func filamentSlotCombo(index: Int, slot: EnginePresets.FilamentSlot) -> some View {
@@ -856,7 +909,7 @@ struct PrepareTabView: View {
                                 .foregroundStyle(
                                     selected ? DesktopTheme.accentText : Color.white.opacity(0.72)
                                 )
-                                .padding(.horizontal, 9)
+                                .padding(.horizontal, 8)
                                 .frame(height: 38)
                                 .overlay(alignment: .bottom) {
                                     Rectangle()
@@ -924,9 +977,10 @@ struct PrepareTabView: View {
                 )
             }
         }
+        // Flat desktop rows on the panel colour, not grouped cards.
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .contentMargins(.top, 0, for: .scrollContent)
-        .listSectionSpacing(.compact)
         .background(DesktopTheme.panelBackground)
     }
 

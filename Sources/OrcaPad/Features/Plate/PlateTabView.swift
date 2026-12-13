@@ -848,87 +848,8 @@ struct PlateTabView: View {
     private var topBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 4) {
-                PlateActionButton(
-                    symbol: "arrow.uturn.backward",
-                    label: "Undo",
-                    disabled: document.history?.canUndo != true || document.isBusy
-                ) {
-                    Task { await document.undo() }
-                }
-                .keyboardShortcut("z", modifiers: .command)
-                PlateActionButton(
-                    symbol: "arrow.uturn.forward",
-                    label: "Redo",
-                    disabled: document.history?.canRedo != true || document.isBusy
-                ) {
-                    Task { await document.redo() }
-                }
-                .keyboardShortcut("z", modifiers: [.command, .shift])
-                Divider().frame(height: 28)
+                // Desktop order: File | undo, redo | add and arrange | gizmos.
                 Menu {
-                    Button {
-                        importMode = .model
-                        importPresented = true
-                    } label: {
-                        Label("Import model…", systemImage: "plus.square")
-                    }
-                    Button {
-                        zipImportPresented = true
-                    } label: {
-                        Label("Import zip…", systemImage: "doc.zip")
-                    }
-                    Menu {
-                        ForEach(
-                            PrimitiveShape.allCases.filter(\.isObjectShape),
-                            id: \.self
-                        ) { shape in
-                            Button(shape.label) {
-                                Task {
-                                    await document.addShapeObject(
-                                        shape: shape,
-                                        sizeMM: shapeSize,
-                                        bedCenter: bedCenter
-                                    )
-                                }
-                            }
-                        }
-                    } label: {
-                        Label("Add shape", systemImage: "cube")
-                    }
-                    Button {
-                        textPresented = true
-                    } label: {
-                        Label("Add Text\u{2026}", systemImage: "textformat")
-                    }
-                    Button {
-                        svgImportPresented = true
-                    } label: {
-                        Label("Add SVG\u{2026}", systemImage: "square.on.square.squareshape.controlhandles")
-                    }
-                    // Desktop "Add Handy models" (MenuFactory parity):
-                    // one-tip bundled test prints. OrcaPad ships three tiny
-                    // parametric STLs instead of upstream's .drc files (the
-                    // Draco decoder is not in the engine closure).
-                    Menu {
-                        ForEach(HandyModels.entries) { entry in
-                            Button {
-                                importHandy(entry)
-                            } label: {
-                                Label {
-                                    VStack(alignment: .leading) {
-                                        Text(entry.name)
-                                        Text(entry.summary)
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                } icon: {
-                                    Image(systemName: "printer.door.open")
-                                }
-                            }
-                        }
-                    } label: {
-                        Label("Handy models", systemImage: "shippingbox.fill")
-                    }
                     Button {
                         newProjectConfirmation = true
                     } label: {
@@ -1148,10 +1069,101 @@ struct PlateTabView: View {
                         Label("About OrcaPad", systemImage: "info.circle")
                     }
                 } label: {
-                    ChromeToolLabel(symbol: "line.3.horizontal", label: "Menu")
+                    ChromeToolLabel(symbol: "doc", label: "File")
                 }
                 .disabled(document.isBusy)
                 Divider().frame(height: 28)
+                PlateActionButton(
+                    symbol: "arrow.uturn.backward",
+                    label: "Undo",
+                    disabled: document.history?.canUndo != true || document.isBusy
+                ) {
+                    Task { await document.undo() }
+                }
+                .keyboardShortcut("z", modifiers: .command)
+                PlateActionButton(
+                    symbol: "arrow.uturn.forward",
+                    label: "Redo",
+                    disabled: document.history?.canRedo != true || document.isBusy
+                ) {
+                    Task { await document.redo() }
+                }
+                .keyboardShortcut("z", modifiers: [.command, .shift])
+                Divider().frame(height: 28)
+                Menu {
+                    Button {
+                        importMode = .model
+                        importPresented = true
+                    } label: {
+                        Label("Import model…", systemImage: "plus.square")
+                    }
+                    Button {
+                        zipImportPresented = true
+                    } label: {
+                        Label("Import zip…", systemImage: "doc.zip")
+                    }
+                    Menu {
+                        ForEach(
+                            PrimitiveShape.allCases.filter(\.isObjectShape),
+                            id: \.self
+                        ) { shape in
+                            Button(shape.label) {
+                                Task {
+                                    await document.addShapeObject(
+                                        shape: shape,
+                                        sizeMM: shapeSize,
+                                        bedCenter: bedCenter
+                                    )
+                                }
+                            }
+                        }
+                    } label: {
+                        Label("Add shape", systemImage: "cube")
+                    }
+                    Button {
+                        textPresented = true
+                    } label: {
+                        Label("Add Text\u{2026}", systemImage: "textformat")
+                    }
+                    Button {
+                        svgImportPresented = true
+                    } label: {
+                        Label("Add SVG\u{2026}", systemImage: "square.on.square.squareshape.controlhandles")
+                    }
+                    // Desktop "Add Handy models" (MenuFactory parity):
+                    // one-tip bundled test prints. OrcaPad ships three tiny
+                    // parametric STLs instead of upstream's .drc files (the
+                    // Draco decoder is not in the engine closure).
+                    Menu {
+                        ForEach(HandyModels.entries) { entry in
+                            Button {
+                                importHandy(entry)
+                            } label: {
+                                Label {
+                                    VStack(alignment: .leading) {
+                                        Text(entry.name)
+                                        Text(entry.summary)
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                } icon: {
+                                    Image(systemName: "printer.door.open")
+                                }
+                            }
+                        }
+                    } label: {
+                        Label("Handy models", systemImage: "shippingbox.fill")
+                    }
+                } label: {
+                    ChromeToolLabel(symbol: "plus.square", label: "Add")
+                }
+                .disabled(document.isBusy)
+                PlateActionButton(
+                    symbol: "plus.rectangle.on.rectangle", label: "Add plate",
+                    disabled: document.isMutating
+                ) {
+                    Task { await document.addPlate() }
+                }
                 PlateActionButton(
                     symbol: "square.grid.3x3", label: "Arrange",
                     disabled: document.scene?.objects.isEmpty != false || document.isMutating
@@ -1179,6 +1191,23 @@ struct PlateTabView: View {
                     guard let engine = environment.presets.engineForSlicing else { return }
                     Task { await document.orientAll(presets: engine) }
                 }
+                PlateActionButton(
+                    symbol: "arrow.triangle.branch", label: "Split",
+                    disabled: document.selection == nil || document.isMutating
+                ) {
+                    guard let selection = document.selection else { return }
+                    Task { await document.splitToObjects(selection.objectID) }
+                }
+                PlateActionButton(
+                    symbol: "square.split.2x1", label: "To parts",
+                    disabled: document.selection == nil || document.isMutating
+                ) {
+                    guard let selection = document.selection,
+                          let object = document.scene?.object(id: selection.objectID)
+                    else { return }
+                    let partID = object.modelParts.count == 1 ? object.modelParts.first?.id : nil
+                    Task { await document.splitToParts(selection.objectID, volumeID: partID) }
+                }
                 // Slice lives in the app's top bar (desktop: top right).
                 Divider().frame(height: 28)
                 ForEach(Array(GizmoMode.allCases.enumerated()), id: \.offset) { _, mode in
@@ -1196,21 +1225,7 @@ struct PlateTabView: View {
                     .buttonStyle(.plain)
                     .disabled(document.isBusy)
                 }
-                Divider().frame(height: 28)
-                FilamentChips(
-                    slots: environment.presets.filamentSlots,
-                    isBusy: environment.presets.isSelecting,
-                    onAdd: { Task { await environment.presets.addFilament() } },
-                    onRemove: { slot in Task { await environment.presets.removeFilament(slot: slot) } },
-                    onSelectPreset: { slot, name in
-                        Task { await environment.presets.selectFilamentPreset(slot: slot, name: name) }
-                    },
-                    onSetColour: { slot, colour in
-                        Task { await environment.presets.setFilamentColour(slot: slot, colour: colour) }
-                    },
-                    onEditFlushVolumes: { flushPresented = true },
-                    filamentPresets: environment.presets.visibleEntries(for: .filament)
-                )
+                // Filaments live in the sidebar's Filament block (desktop).
             }
             .padding(.vertical, 6)
             .padding(.horizontal, 6)
@@ -3088,7 +3103,7 @@ private struct FilamentChips: View {
     }
 }
 
-private struct FilamentColourPicker: View {
+struct FilamentColourPicker: View {
     let initial: String
     let onApply: (String) -> Void
 

@@ -21,6 +21,9 @@ final class AppEnvironment {
     /// and the launch check below).
     let profileUpdates: ProfileUpdates
     private(set) var isBootstrapping = false
+    /// Top bar ▸ Print plate: asks the Device page to open its send sheet
+    /// (the Device page clears it once handled, or when it is left).
+    var printRequested = false
 
     init() {
         let status = StatusCenter()

@@ -21,6 +21,17 @@ struct DeviceTabView: View {
 
     private var store: PrinterStore { environment.printers }
 
+    /// Top bar ▸ Print plate lands here: open the send sheet for the
+    /// selected printer. Without a printer yet the request waits (the page
+    /// shows how to add one) until the printers load or the page is left.
+    private func openSendIfRequested() {
+        guard environment.printRequested, selected != nil else { return }
+        environment.printRequested = false
+        if environment.slicing.lastOutcome?.outputURL != nil {
+            sendPresented = true
+        }
+    }
+
     private var selected: PrinterStore.Record? {
         store.selectedPrinter(machinePreset: environment.presets.selection.machine)
     }
@@ -65,7 +76,13 @@ struct DeviceTabView: View {
                         SendGcodeSheet(printer: selected)
                     }
                 }
-                .task(id: environment.presets.isReady) { await reload() }
+                .task(id: environment.presets.isReady) {
+                    await reload()
+                    openSendIfRequested()
+                }
+                .onAppear { openSendIfRequested() }
+                .onChange(of: environment.printRequested) { _, _ in openSendIfRequested() }
+                .onDisappear { environment.printRequested = false }
                 // Desktop device list: probe every printer's reachability
                 // while the tab is open, not just the selected one.
                 .task {
