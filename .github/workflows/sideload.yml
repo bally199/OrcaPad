@@ -4,9 +4,10 @@
 # Sideload pipeline: an UNSIGNED IPA for your own devices, with no Apple
 # account, certificate or secret anywhere in the repository.
 #   verify    Linux: architecture audit + parity check (no Apple tooling)
-#   engine    macOS: the engine xcframework (device + simulator slices) built
-#             with Xcode's toolchain (Bridge/build-xcframework.sh); skipped
-#             through a cache when no engine input changed
+#   engine    macOS: the engine xcframework, its device and simulator slices
+#             compiled in parallel with Xcode's toolchain
+#             (Bridge/build-xcframework.sh); a slice is restored from a
+#             cache when no engine input changed
 #   sideload  macOS: XcodeGen project -> xcodebuild archive with signing off
 #             -> checks -> Payload zip (Distribution/build-sideload.sh)
 #   screens   macOS: simulator build launched on an iPad and an iPhone
@@ -72,10 +73,18 @@ jobs:
       - name: Parity check
         run: python3 Bridge/tools/parity-check.py --check
 
-  engine:
-    name: Engine xcframework
+  engine-slice:
+    name: Engine (${{ matrix.slice }})
     runs-on: ${{ vars.MACOS_RUNNER || 'macos-latest' }}
-    timeout-minutes: 150
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - slice: device
+            dir: ios-arm64
+          - slice: simulator
+            dir: ios-arm64-simulator
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -87,12 +96,12 @@ jobs:
         run: |
           xcode="$(xcodebuild -version | awk 'NR==2 {print $3}')"
           pin="$(git rev-parse HEAD:upstream/orcaslicer)"
-          echo "key=engine-v1-$xcode-$pin-${{ hashFiles('Bridge/engine-cxx/**', 'Bridge/shim/**', 'Bridge/engine-sources.sh', 'Bridge/build-core.sh', 'Bridge/build-xcframework.sh', 'Bridge/tools/fetch-host-headers.sh', 'Bridge/tools/gen_nlopt.py') }}" >> "$GITHUB_OUTPUT"
-      - name: Restore a previously built xcframework
+          echo "key=engine-v2-${{ matrix.slice }}-$xcode-$pin-${{ hashFiles('Bridge/engine-cxx/**', 'Bridge/shim/**', 'Bridge/engine-sources.sh', 'Bridge/build-core.sh', 'Bridge/build-xcframework.sh', 'Bridge/tools/fetch-host-headers.sh', 'Bridge/tools/gen_nlopt.py') }}" >> "$GITHUB_OUTPUT"
+      - name: Restore a previously built slice
         id: cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: engine-out/OrcaBridgeCore.xcframework
+          path: Bridge/build-slices/${{ matrix.dir }}
           key: ${{ steps.key.outputs.key }}
       - name: Fetch the pinned engine sources
         if: steps.cache.outputs.cache-hit != 'true'
@@ -107,18 +116,55 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/ccache
-          key: ccache-${{ github.run_id }}
-          restore-keys: ccache-
-      - name: Build the device and simulator slices
+          key: ccache-${{ matrix.slice }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-${{ matrix.slice }}-
+            ccache-
+      - name: Build the slice
         if: steps.cache.outputs.cache-hit != 'true'
-        timeout-minutes: 120
+        timeout-minutes: 100
         env:
           CCACHE_DIR: ${{ runner.temp }}/ccache
           CCACHE_MAXSIZE: 2G
           ORCAPAD_CC_LAUNCHER: ccache
+          ORCAPAD_SLICES: ${{ matrix.slice }}
         run: |
-          "$(brew --prefix)/bin/bash" ./Bridge/build-xcframework.sh "$PWD/engine-out"
+          "$(brew --prefix)/bin/bash" ./Bridge/build-xcframework.sh --slices-only
           ccache --show-stats | head -20
+      - name: Attach the slice to this run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: engine-slice-${{ matrix.dir }}
+          path: Bridge/build-slices/${{ matrix.dir }}
+          if-no-files-found: error
+          retention-days: 3
+
+  engine:
+    name: Engine xcframework
+    needs: engine-slice
+    runs-on: ${{ vars.MACOS_RUNNER || 'macos-latest' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select the newest Xcode on the image
+        run: ./.github/scripts/select-xcode.sh
+      - name: Collect the device slice
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: engine-slice-ios-arm64
+          path: Bridge/build-slices/ios-arm64
+      - name: Collect the simulator slice
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: engine-slice-ios-arm64-simulator
+          path: Bridge/build-slices/ios-arm64-simulator
+      - name: Assemble the xcframework
+        run: |
+          bash="$(brew --prefix)/bin/bash"
+          [ -x "$bash" ] || { brew install bash; }
+          "$bash" ./Bridge/build-xcframework.sh --assemble "$PWD/engine-out"
       - name: Attach the xcframework to this run
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

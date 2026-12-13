@@ -52,6 +52,12 @@ mkdir -p "$BUILD/gen/libslic3r" "$BUILD/obj" "$OUT/Headers"
 CFLAGS=(
     -target "$TARGET" -isysroot "$SDK"
     -std=c++17 -O2 -DNDEBUG -Wno-deprecated-declarations
+    # iOS has no libgmp/libmpfr: CGAL's exact numbers must use its
+    # boost::multiprecision cpp_int backend. The reference archive got this
+    # by accident (its mpfr.h symlink dangled, so CGAL's __has_include probe
+    # switched GMP off); state it explicitly so a host that HAS both headers
+    # (Homebrew) cannot emit ___gmp* references nothing can satisfy.
+    -DCGAL_DISABLE_GMP=1
     # ORDER MATTERS: shims FIRST so adapter headers (boost/log, boost/nowide,
     # tbb, openssl, occt) win over symlinked real boost headers in gen/.
     -I"$ROOT/Bridge/shim" -I"$ROOT/Bridge/shim/occt-stub"
