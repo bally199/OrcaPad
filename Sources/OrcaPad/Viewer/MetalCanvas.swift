@@ -76,10 +76,23 @@ struct SceneSync {
     var cameraZoomRequest: (id: UInt64, scale: Float) = (0, 1)
 }
 
+/// One entry of the canvas context menu (long press, or a secondary click
+/// with a pointer): an action, or a submenu when `children` is not empty.
+struct CanvasMenuItem {
+    var title: String
+    var symbol: String? = nil
+    var isDestructive = false
+    var isDisabled = false
+    /// Shows a checkmark (the current choice of a submenu, a toggle that is on).
+    var isOn = false
+    var children: [CanvasMenuItem] = []
+    var action: (() -> Void)? = nil
+}
+
 /// Manipulation callbacks from the canvas gestures (engine-space units).
 struct CanvasManipulation {
     let onSelect: (ObjectID?, InstanceID?) -> Void
-    /// Desktop ctrl+click: long-press toggles multi-selection membership.
+    /// Desktop ctrl+click: toggles multi-selection membership.
     let onToggleSelect: (ObjectID, InstanceID) -> Void
     /// Part selection: refine the (already selected) instance to one volume
     /// (nil returns to the whole object).
@@ -126,12 +139,18 @@ struct CanvasManipulation {
     /// Cut-connector placement (desktop CutDialog manual mode): a tap that
     /// hit the cut plane inside the object places one connector there.
     var onCutConnectorTap: ((Renderer.CutPlanePick) -> Void)? = nil
+    /// Context menu (desktop right-click): the instance under the finger,
+    /// or nil for empty space. Returns the menu as sections (a divider
+    /// between each); no sections means no menu. LAST member like onPaint.
+    var onContextMenu: ((ObjectID?, InstanceID?) -> [[CanvasMenuItem]])? = nil
 }
 
 /// SwiftUI wrapper around MTKView + gesture recognizers.
 ///
 /// Gesture model (desktop gizmo parity, touch-first):
 /// - tap: select instance (nearest ray hit); tap empty space deselects
+/// - long press (or secondary click): the context menu for the instance
+///   under the finger, or for the plate on empty space
 /// - one-finger drag starting on an instance (or the rotate/scale gizmo
 ///   ring of the selection): manipulate per gizmo mode — move on the bed
 ///   plane, rotate around the ring (screen-space angle), or scale (vertical)
@@ -313,19 +332,49 @@ struct MetalCanvas: UIViewRepresentable {
             let pinch = UIPinchGestureRecognizer(target: self, action: #selector(onPinch(_:)))
             view.addGestureRecognizer(pinch)
 
-            // Desktop ctrl+click: long-press toggles multi-selection membership.
-            let longPress = UILongPressGestureRecognizer(
-                target: self, action: #selector(onLongPress(_:)))
-            longPress.minimumPressDuration = 0.45
-            view.addGestureRecognizer(longPress)
+            // Desktop right-click: a long press (or a pointer's secondary
+            // click) opens the context menu at the touch. The system menu is
+            // anchored to a tiny invisible view placed under the finger, so
+            // the canvas itself is not lifted as a preview.
+            let anchor = UIView(frame: .zero)
+            anchor.backgroundColor = .clear
+            anchor.isUserInteractionEnabled = false
+            view.addSubview(anchor)
+            menuAnchor = anchor
+            view.addInteraction(UIContextMenuInteraction(delegate: self))
         }
 
-        @objc private func onLongPress(_ gesture: UILongPressGestureRecognizer) {
-            guard gesture.state == .began,
-                  let view = gesture.view as? MTKView, let renderer else { return }
-            let location = gesture.location(in: view)
-            if let hit = renderer.pickInstance(at: location, in: view) {
-                manipulation?.onToggleSelect(hit.objectID, hit.instanceID)
+        /// The invisible view the context menu is attached to.
+        private var menuAnchor: UIView?
+
+        private func placeMenuAnchor(at location: CGPoint) {
+            menuAnchor?.frame = CGRect(x: location.x - 1, y: location.y - 1, width: 2, height: 2)
+        }
+
+        private func menuAnchorPreview() -> UITargetedPreview? {
+            guard let menuAnchor, menuAnchor.window != nil else { return nil }
+            let parameters = UIPreviewParameters()
+            parameters.backgroundColor = .clear
+            parameters.shadowPath = UIBezierPath()
+            return UITargetedPreview(view: menuAnchor, parameters: parameters)
+        }
+
+        private static func menuElement(_ item: CanvasMenuItem) -> UIMenuElement {
+            let image = item.symbol.flatMap { UIImage(systemName: $0) }
+            if !item.children.isEmpty {
+                return UIMenu(
+                    title: item.title, image: image,
+                    children: item.children.map(menuElement))
+            }
+            var attributes: UIMenuElement.Attributes = []
+            if item.isDestructive { attributes.insert(.destructive) }
+            if item.isDisabled { attributes.insert(.disabled) }
+            let action = item.action
+            return UIAction(
+                title: item.title, image: image, attributes: attributes,
+                state: item.isOn ? .on : .off
+            ) { _ in
+                action?()
             }
         }
 
@@ -672,5 +721,51 @@ struct MetalCanvas: UIViewRepresentable {
             renderer?.camera.zoom(by: Float(gesture.scale))
             gesture.scale = 1
         }
+    }
+}
+
+// MARK: Context menu (long press / secondary click)
+
+extension MetalCanvas.Coordinator: UIContextMenuInteractionDelegate {
+    func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction,
+        configurationForMenuAtLocation location: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        guard let view = interaction.view as? MTKView, let renderer,
+              let provider = manipulation?.onContextMenu else { return nil }
+        // Tools that work by touching the model keep the long press.
+        switch renderer.gizmoMode {
+        case .paint, .measure, .vlh, .brimEars:
+            return nil
+        default:
+            break
+        }
+        let hit = renderer.pickInstance(at: location, in: view)
+        let sections = provider(hit?.objectID, hit?.instanceID).filter { !$0.isEmpty }
+        guard !sections.isEmpty else { return nil }
+        placeMenuAnchor(at: location)
+        // Built here, on the main actor, rather than inside the provider.
+        let menu = UIMenu(children: sections.map { section in
+            UIMenu(options: .displayInline, children: section.map(Self.menuElement))
+        })
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
+            menu
+        }
+    }
+
+    func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction,
+        configuration: UIContextMenuConfiguration,
+        highlightPreviewForItemWithIdentifier identifier: any NSCopying
+    ) -> UITargetedPreview? {
+        menuAnchorPreview()
+    }
+
+    func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction,
+        configuration: UIContextMenuConfiguration,
+        dismissalPreviewForItemWithIdentifier identifier: any NSCopying
+    ) -> UITargetedPreview? {
+        menuAnchorPreview()
     }
 }

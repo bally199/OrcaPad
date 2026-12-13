@@ -824,6 +824,9 @@ struct PlateTabView: View {
                 },
                 onCutConnectorTap: { pick in
                     Task { await document.addCutConnector(at: pick) }
+                },
+                onContextMenu: { objectID, instanceID in
+                    canvasContextMenu(objectID: objectID, instanceID: instanceID)
                 }
                 )
             )
@@ -1220,6 +1223,220 @@ struct PlateTabView: View {
                 .strokeBorder(DesktopTheme.separator, lineWidth: 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: 9))
+    }
+
+    // MARK: Canvas context menu (long press / secondary click)
+
+    /// Desktop right-click menu on the 3D plate. On an object it selects
+    /// the object first (a multi-selection the object belongs to is kept)
+    /// and offers the object actions; on empty space, the plate actions.
+    private func canvasContextMenu(
+        objectID: ObjectID?, instanceID: InstanceID?
+    ) -> [[CanvasMenuItem]] {
+        guard !document.isBusy else { return [] }
+        guard let objectID, let instanceID,
+              let object = document.scene?.object(id: objectID) else {
+            return plateContextMenu()
+        }
+        let previous = document.selectedGroup
+        let inSelection = previous.contains {
+            $0.objectID == objectID && $0.instanceID == instanceID
+        }
+        if !(document.hasMultiSelection && inSelection) {
+            document.select(objectID: objectID, instanceID: instanceID)
+        }
+        return objectContextMenu(
+            object, instanceID: instanceID,
+            previousSelection: inSelection ? [] : previous)
+    }
+
+    private func objectContextMenu(
+        _ object: SceneObject, instanceID: InstanceID,
+        previousSelection: [InstanceSelection]
+    ) -> [[CanvasMenuItem]] {
+        var sections: [[CanvasMenuItem]] = []
+
+        sections.append([
+            CanvasMenuItem(title: "Duplicate", symbol: "plus.square.on.square") {
+                duplicateSelection()
+            },
+            CanvasMenuItem(title: "Clone\u{2026}", symbol: "square.on.square") {
+                countText = "1"
+                countTarget = CountPrompt(kind: .clones, objectID: object.id)
+            },
+            CanvasMenuItem(title: "Fill bed with copies", symbol: "square.stack.3d.up.fill") {
+                guard let engine = environment.presets.engineForSlicing else { return }
+                Task {
+                    await document.fillBed(
+                        objectID: object.id, presets: engine, allowRotations: false)
+                }
+            },
+            CanvasMenuItem(title: "Delete", symbol: "trash", isDestructive: true) {
+                deleteSelection()
+            },
+        ])
+
+        sections.append([
+            CanvasMenuItem(title: "Copy", symbol: "doc.on.doc") {
+                Task { await document.copySelected() }
+            },
+            CanvasMenuItem(title: "Cut", symbol: "scissors") {
+                Task { await document.cutSelected() }
+            },
+            CanvasMenuItem(title: "Paste", symbol: "clipboard") {
+                Task { await document.pasteObject(bedCenter: bedCenter) }
+            },
+        ])
+
+        sections.append([
+            CanvasMenuItem(
+                title: "Split to objects", symbol: "arrow.triangle.branch",
+                isDisabled: object.volumes.isEmpty
+            ) {
+                Task { await document.splitToObjects(object.id) }
+            },
+            CanvasMenuItem(
+                title: "Split to parts", symbol: "square.split.2x1",
+                isDisabled: object.modelParts.isEmpty
+            ) {
+                let partID = object.modelParts.count == 1 ? object.modelParts.first?.id : nil
+                Task { await document.splitToParts(object.id, volumeID: partID) }
+            },
+            CanvasMenuItem(title: "Cut with a plane\u{2026}", symbol: "square.split.bottomthird") {
+                cutPresented = true
+            },
+        ])
+
+        var arrangeSection: [CanvasMenuItem] = [
+            CanvasMenuItem(
+                title: "Mirror",
+                symbol: "arrow.left.and.right.righttriangle.left.righttriangle.right",
+                children: EngineAxis.allCases.map { axis in
+                    CanvasMenuItem(title: "\(axis.label) axis") {
+                        Task {
+                            await document.mirrorObject(
+                                objectID: object.id, instanceID: instanceID, axis: axis)
+                        }
+                    }
+                }
+            ),
+        ]
+        let slots = environment.presets.filamentSlots
+        if slots.count > 1 {
+            var choices = [
+                CanvasMenuItem(title: "Default", isOn: object.extruder == 0) {
+                    Task {
+                        await document.eraseSetting(
+                            objectID: object.id, volumeID: nil, key: "extruder")
+                    }
+                },
+            ]
+            for (index, slot) in slots.enumerated() {
+                let extruder = index + 1
+                choices.append(
+                    CanvasMenuItem(
+                        title: "\(extruder) · \(slot.presetName)",
+                        isOn: object.extruder == extruder
+                    ) {
+                        Task {
+                            await document.setSetting(
+                                objectID: object.id, volumeID: nil,
+                                key: "extruder", value: String(extruder))
+                        }
+                    })
+            }
+            arrangeSection.append(
+                CanvasMenuItem(
+                    title: "Change filament", symbol: "circle.dotted.circle", children: choices))
+        }
+        if document.plates.count > 1 {
+            arrangeSection.append(
+                CanvasMenuItem(
+                    title: "Move to plate", symbol: "square.stack.3d.up",
+                    children: document.plates.map { plate in
+                        CanvasMenuItem(
+                            title: plate.name, isOn: plate.id == document.currentPlate?.id
+                        ) {
+                            Task { await document.moveObjectsToPlate([object.id], plate: plate.id) }
+                        }
+                    }))
+        }
+        arrangeSection.append(
+            CanvasMenuItem(title: "Drop to bed", symbol: "arrow.down.to.line") {
+                Task { await document.dropObjectToBed(objectID: object.id) }
+            })
+        let printable = object.instances.allSatisfy(\.printable)
+        arrangeSection.append(
+            CanvasMenuItem(title: "Printable", symbol: "printer", isOn: printable) {
+                Task {
+                    await document.setPrintable(
+                        objectID: object.id, instanceID: nil, printable: !printable)
+                }
+            })
+        sections.append(arrangeSection)
+
+        if !previousSelection.isEmpty {
+            // Touch stand-in for desktop ctrl+click: grow the selection
+            // that was there before this long press.
+            sections.append([
+                CanvasMenuItem(title: "Add to previous selection", symbol: "plus.circle") {
+                    document.setMultiSelection(
+                        previousSelection
+                            + [InstanceSelection(objectID: object.id, instanceID: instanceID)])
+                },
+            ])
+        }
+        return sections
+    }
+
+    /// Long press on empty space: what the desktop plate menu offers.
+    private func plateContextMenu() -> [[CanvasMenuItem]] {
+        let isEmpty = document.scene?.objects.isEmpty != false
+        return [
+            [
+                CanvasMenuItem(title: "Import model\u{2026}", symbol: "plus.square") {
+                    importMode = .model
+                    importPresented = true
+                },
+                CanvasMenuItem(
+                    title: "Add shape", symbol: "cube",
+                    children: PrimitiveShape.allCases.filter(\.isObjectShape).map { shape in
+                        CanvasMenuItem(title: shape.label) {
+                            Task {
+                                await document.addShapeObject(
+                                    shape: shape, sizeMM: shapeSize, bedCenter: bedCenter)
+                            }
+                        }
+                    }),
+                CanvasMenuItem(title: "Paste", symbol: "clipboard") {
+                    Task { await document.pasteObject(bedCenter: bedCenter) }
+                },
+            ],
+            [
+                CanvasMenuItem(
+                    title: "Select all", symbol: "checkmark.circle", isDisabled: isEmpty
+                ) {
+                    document.selectAll()
+                },
+                CanvasMenuItem(
+                    title: "Arrange all", symbol: "square.grid.3x3", isDisabled: isEmpty
+                ) {
+                    guard let engine = environment.presets.engineForSlicing else { return }
+                    Task { await document.arrangeAll(presets: engine, allowRotations: false) }
+                },
+                CanvasMenuItem(
+                    title: "Auto orient all", symbol: "location.north.circle", isDisabled: isEmpty
+                ) {
+                    guard let engine = environment.presets.engineForSlicing else { return }
+                    Task { await document.orientAll(presets: engine) }
+                },
+            ],
+            [
+                CanvasMenuItem(title: "Add plate", symbol: "plus.rectangle.on.rectangle") {
+                    Task { await document.addPlate() }
+                },
+            ],
+        ]
     }
 
     private func duplicateSelection() {
