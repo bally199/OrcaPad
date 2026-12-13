@@ -1,0 +1,135 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (c) 2026 OrcaPad contributors
+
+# Sideload pipeline: an UNSIGNED IPA for your own devices, with no Apple
+# account, certificate or secret anywhere in the repository.
+#   verify    Linux: architecture audit + parity check (no Apple tooling)
+#   sideload  macOS: XcodeGen project -> xcodebuild archive with signing off
+#             -> checks -> Payload zip (Distribution/build-sideload.sh)
+#
+# Runs on every push to main / dev/** and on demand (Actions > Sideload
+# build > Run workflow). The IPA is attached to the run as an artifact;
+# pushing a `sideload-*` tag also publishes it as a GitHub pre-release so it
+# can be downloaded straight onto the device. Install it with AltStore,
+# SideStore, Sideloadly, TrollStore or your own signing.
+#
+# The engine is NOT rebuilt here: the app links the committed
+# Prebuilt/OrcaBridgeCore.xcframework (see Bridge/build-core.sh).
+#
+# Optional repository variable MACOS_RUNNER overrides the macOS image label.
+name: Sideload build
+
+on:
+  push:
+    branches: [main, 'dev/**']
+    tags: ['sideload-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sideload-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  XCODEGEN_VERSION: 2.46.0
+  XCODEGEN_SHA256: 4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
+  APP_VERSION: 0.19.0
+
+jobs:
+  verify:
+    name: Audit and parity
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true # upstream/orcaslicer, shallow
+          persist-credentials: false
+      - name: Fetch the tag of the pinned upstream commit
+        # PARITY.md names the pin via `git describe --tags`; a shallow
+        # submodule checkout has no tags, so fetch the one on the pin.
+        run: |
+          pin="$(git -C upstream/orcaslicer rev-parse HEAD)"
+          tag="$(git -C upstream/orcaslicer ls-remote --tags origin |
+                 awk -v pin="$pin" '$1 == pin { sub("refs/tags/", "", $2); sub("\\^\\{\\}$", "", $2); print $2 }' |
+                 head -1)"
+          if [ -z "$tag" ]; then
+            echo "::error::upstream pin $pin is not a tagged commit"
+            exit 1
+          fi
+          git -C upstream/orcaslicer fetch --depth=1 origin "refs/tags/$tag:refs/tags/$tag"
+          git -C upstream/orcaslicer describe --tags
+      - name: Architecture audit
+        run: ./Bridge/tools/architecture-audit.sh
+      - name: Parity check
+        run: python3 Bridge/tools/parity-check.py --check
+
+  sideload:
+    name: Unsigned IPA
+    needs: verify
+    runs-on: ${{ vars.MACOS_RUNNER || 'macos-latest' }}
+    timeout-minutes: 90
+    permissions:
+      contents: write # only used to publish the pre-release on sideload-* tags
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # no submodule: the app links Prebuilt/
+      - name: Select the newest Xcode on the image
+        run: |
+          newest="$(ls -d /Applications/Xcode_*.app 2>/dev/null |
+                    grep -Eiv 'beta|rc' | sort -V | tail -1)"
+          [ -n "$newest" ] || newest="$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          [ -d "$newest" ] || { echo "::error::no Xcode on this image"; exit 1; }
+          echo "using $newest"
+          sudo xcode-select -s "$newest/Contents/Developer"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+      - name: Install XcodeGen ${{ env.XCODEGEN_VERSION }}
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
+          echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          ditto -x -k "$RUNNER_TEMP/xcodegen.zip" "$RUNNER_TEMP"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" --version
+      - name: Build the unsigned IPA
+        id: build
+        timeout-minutes: 60
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
+          MARKETING_VERSION: ${{ env.APP_VERSION }}
+          ORCAPAD_SOURCE_REF: ${{ github.repository }}:${{ github.ref_name }}+${{ github.sha }}
+          XCODEGEN: ${{ runner.temp }}/xcodegen/bin/xcodegen
+          OUT_DIR: ${{ runner.temp }}/ipa
+        run: ./Distribution/build-sideload.sh
+      - name: Attach the IPA to this run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: OrcaPad-${{ steps.build.outputs.version }}-${{ steps.build.outputs.build }}-unsigned
+          path: ${{ steps.build.outputs.ipa }}
+          if-no-files-found: error
+          compression-level: 0 # an IPA is already a zip
+          retention-days: 30
+      - name: Publish a pre-release (sideload-* tags only)
+        if: startsWith(github.ref, 'refs/tags/sideload-')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IPA: ${{ steps.build.outputs.ipa }}
+        run: |
+          notes="$RUNNER_TEMP/release-notes.md"
+          printf '%s\n' \
+            "Unsigned OrcaPad build for sideloading (iPhone and iPad, iOS 17+)." \
+            "Sign and install it with AltStore, SideStore, Sideloadly, TrollStore or your own tooling." \
+            "" \
+            "Source: this repository at \`$GITHUB_SHA\`, with the pinned OrcaSlicer submodule (BUILDING.md)." \
+            "License: GNU AGPL-3.0 (LICENSE, THIRD_PARTY.md). Not affiliated with the OrcaSlicer project." \
+            > "$notes"
+          if gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$IPA" --clobber -R "$GITHUB_REPOSITORY"
+          else
+            gh release create "$GITHUB_REF_NAME" "$IPA" -R "$GITHUB_REPOSITORY" \
+              --prerelease --title "OrcaPad $GITHUB_REF_NAME (unsigned sideload build)" \
+              --notes-file "$notes"
+          fi
