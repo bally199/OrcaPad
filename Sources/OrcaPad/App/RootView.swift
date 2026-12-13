@@ -86,6 +86,8 @@ struct RootView: View {
             }
         }
         .background(DesktopTheme.barBackground.ignoresSafeArea())
+        // Desktop accent everywhere a control follows the tint.
+        .tint(DesktopTheme.accent)
         .confirmationDialog(
             "Start a new project?",
             isPresented: $newProjectConfirmation,
