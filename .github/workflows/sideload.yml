@@ -42,7 +42,7 @@ concurrency:
 env:
   XCODEGEN_VERSION: 2.46.0
   XCODEGEN_SHA256: 4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
-  APP_VERSION: 0.19.0
+  APP_VERSION: 0.20.0
 
 jobs:
   verify:
@@ -70,7 +70,12 @@ jobs:
           git -C upstream/orcaslicer describe --tags
       - name: Architecture audit
         run: ./Bridge/tools/architecture-audit.sh
+      # The parity ledger is strict on main. On dev/** branches it reports
+      # without blocking the build: an engine bump moves the desktop GUI
+      # sources the ledger is extracted from, and the ledger is re-baselined
+      # before that branch merges.
       - name: Parity check
+        continue-on-error: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
         run: python3 Bridge/tools/parity-check.py --check
 
   engine-slice:

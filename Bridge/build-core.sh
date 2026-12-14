@@ -6,7 +6,7 @@
 # This machine-local build is temporary; ARCHITECTURE.md defines the boundary.
 #
 # Sources of truth:
-#   upstream/orcaslicer          git submodule, tag v2.4.2 (never patched)
+#   upstream/orcaslicer          git submodule, tag v2.5.3 (never patched)
 #   Bridge/engine-cxx/           C++ Bridge boundary (orca_bridge.*)
 #   Bridge/shim/                 temporary platform/dependency adapters
 
@@ -69,7 +69,7 @@ CFLAGS=(
     -I"$DEPS/glu-libtess/include"
     -I"$DEPS/libigl" -I"$ROOT/Bridge/cache/Orca-deps-libnoise/src"
     -I"$DEPS/libnest2d/include"
-    -I"$DEPS/clipper2/Clipper2Lib/include" -I"$DEPS/expat"
+    -I"$DEPS/clipper2/Clipper2Lib/include" -I"$ROOT/Bridge/cache/expat/lib"
     -I"$DEPS/miniz"
     -I"$ROOT/Bridge/engine-cxx"
     -DSLIC3R_APP_KEY='"OrcaSlicer"' -DSLIC3R_APP_NAME='"OrcaSlicer"'
@@ -81,7 +81,7 @@ CONLY_FLAGS=(
     -I"$DEPS" -I"$DEPS/qhull/src" -I"$DEPS/glu-libtess/include"
     -I"$DEPS/libigl" -I"$ROOT/Bridge/cache/Orca-deps-libnoise/src"
     -I"$DEPS/libnest2d/include"
-    -I"$DEPS/clipper2/Clipper2Lib/include" -I"$DEPS/expat"
+    -I"$DEPS/clipper2/Clipper2Lib/include" -I"$ROOT/Bridge/cache/expat/lib"
     -I"$DEPS/miniz"
 )
 
@@ -107,10 +107,13 @@ ln -sfn "$HOST_MPFR_H" "$BUILD/gen/mpfr.h"
 # Written to BOTH locations: bare name (same-dir include style) and
 # prefixed (libslic3r/... include style). Content-conditional write so the
 # mtime (and thus incremental rebuilds) stay stable across no-op runs.
+# The version is the pinned engine's own (upstream version.inc), never typed here.
+ORCA_VERSION="$(sed -n 's/^set(SoftFever_VERSION "\(.*\)")$/\1/p' "$ROOT/upstream/orcaslicer/version.inc")"
+[ -n "$ORCA_VERSION" ] || { echo "FATAL: cannot read SoftFever_VERSION from upstream version.inc" >&2; exit 1; }
 for vpath in "$BUILD/gen/libslic3r_version.h" "$BUILD/gen/libslic3r/libslic3r_version.h"; do
-    sed -e 's/@SLIC3R_VERSION@/2.4.2/g' \
-        -e 's/@SoftFever_VERSION@/2.4.2/g' \
-        -e 's/@SLIC3R_BUILD_ID@/OrcaPad-2.4.2/g' \
+    sed -e "s/@SLIC3R_VERSION@/$ORCA_VERSION/g" \
+        -e "s/@SoftFever_VERSION@/$ORCA_VERSION/g" \
+        -e "s/@SLIC3R_BUILD_ID@/OrcaPad-$ORCA_VERSION/g" \
         -e 's/@SLIC3R_APP_KEY@/OrcaSlicer/g' \
         -e 's/@SLIC3R_APP_NAME@/OrcaSlicer/g' \
         -e 's/@BBL_INTERNAL_TESTING@/0/g' \

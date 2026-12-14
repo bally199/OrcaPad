@@ -37,20 +37,27 @@ CFLAGS=(
     -I"$DEPS/glu-libtess/include"
     -I"$DEPS/libigl" -I"$ROOT/Bridge/cache/Orca-deps-libnoise/src"
     -I"$DEPS/libnest2d/include"
-    -I"$DEPS/clipper2/Clipper2Lib/include" -I"$DEPS/expat"
+    -I"$DEPS/clipper2/Clipper2Lib/include" -I"$ROOT/Bridge/cache/expat/lib"
     -I"$DEPS/miniz"
     -I"$ROOT/Bridge/cache/cereal/include"
     -I/usr/include/eigen3
     -I"$ROOT/Bridge/engine-cxx"
     -DSLIC3R_APP_KEY='"OrcaSlicer"' -DSLIC3R_APP_NAME='"OrcaSlicer"'
 )
+# Optional extra include directories, colon-separated, searched before the
+# system ones — e.g. a directory holding CGAL 6 headers on a distribution
+# that still ships CGAL 5 (OrcaSlicer 2.5's MeshRepair.cpp needs CGAL 6).
+if [ -n "${ORCAPAD_HOST_EXTRA_INCLUDES:-}" ]; then
+    IFS=: read -r -a _extra_includes <<< "$ORCAPAD_HOST_EXTRA_INCLUDES"
+    for _dir in "${_extra_includes[@]}"; do CFLAGS+=(-I"$_dir"); done
+fi
 CONLY_FLAGS=(
     -O2 -DNDEBUG -Wno-deprecated-declarations
     -include limits.h
     -I"$DEPS" -I"$DEPS/qhull/src" -I"$DEPS/glu-libtess/include"
     -I"$DEPS/libigl" -I"$ROOT/Bridge/cache/Orca-deps-libnoise/src"
     -I"$DEPS/libnest2d/include"
-    -I"$DEPS/clipper2/Clipper2Lib/include" -I"$DEPS/expat"
+    -I"$DEPS/clipper2/Clipper2Lib/include" -I"$ROOT/Bridge/cache/expat/lib"
     -I"$DEPS/miniz"
 )
 
@@ -67,10 +74,13 @@ fi
 # libnoise is addressed as <libnoise/noise.h> (iOS build exposes it via the
 # gen/ symlink tree; mirror that here).
 ln -sfn "$ROOT/Bridge/cache/Orca-deps-libnoise/src" "$BUILD/gen/libnoise"
+# The version is the pinned engine's own (upstream version.inc), never typed here.
+ORCA_VERSION="$(sed -n 's/^set(SoftFever_VERSION "\(.*\)")$/\1/p' "$ROOT/upstream/orcaslicer/version.inc")"
+[ -n "$ORCA_VERSION" ] || { echo "FATAL: cannot read SoftFever_VERSION from upstream version.inc" >&2; exit 1; }
 for vpath in "$BUILD/gen/libslic3r_version.h" "$BUILD/gen/libslic3r/libslic3r_version.h"; do
-    sed -e 's/@SLIC3R_VERSION@/2.4.2/g' \
-        -e 's/@SoftFever_VERSION@/2.4.2/g' \
-        -e 's/@SLIC3R_BUILD_ID@/OrcaPad-2.4.2/g' \
+    sed -e "s/@SLIC3R_VERSION@/$ORCA_VERSION/g" \
+        -e "s/@SoftFever_VERSION@/$ORCA_VERSION/g" \
+        -e "s/@SLIC3R_BUILD_ID@/OrcaPad-$ORCA_VERSION/g" \
         -e 's/@SLIC3R_APP_KEY@/OrcaSlicer/g' \
         -e 's/@SLIC3R_APP_NAME@/OrcaSlicer/g' \
         -e 's/@BBL_INTERNAL_TESTING@/0/g' \

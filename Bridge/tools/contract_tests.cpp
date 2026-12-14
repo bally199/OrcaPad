@@ -2039,6 +2039,15 @@ static void test_object_ops(const std::string &dir, const std::string &data_dir)
     GUARD(g13, orca_presets_select(presets, "Anycubic Vyper 0.4 nozzle", "Anycubic Generic PLA",
                                    "0.20mm Standard @Anycubic Vyper"));
     expect_ok(g13, "select Vyper");
+    {
+        // "Anycubic Generic PLA" is the pre-2.5 name: the profile was renamed
+        // upstream (renamed_from), and a stored selection must keep resolving.
+        orca_owned_string current{};
+        GUARD(g13n, orca_presets_current(presets, 1, &current));
+        expect_ok(g13n, "current filament after renamed select");
+        CHECK(std::string(current.data ? current.data : "") == "Generic PLA @Anycubic");
+        orca_owned_string_dispose(&current);
+    }
     GUARD(g14, orca_plater_scale_to_fit(plater, presets, assembly, 0x7fffffff, &revision));
     expect_code(g14, ORCA_STATUS_NOT_FOUND, "scale to fit bogus instance");
     snap = take_snapshot(plater);
@@ -2488,9 +2497,9 @@ static void test_select_machine(const std::string &dir, const std::string &data_
     expect_ok(g1, "select_machine X1C");
     CHECK(select_machine_current(presets, 0) == "Bambu Lab X1 Carbon 0.4 nozzle");
     CHECK(select_machine_current(presets, 2) == "0.20mm Standard @BBL X1C");
-    // desktop parity: the machine's inherited default_filament_profile
-    // is adopted while the selection is still the default filament
-    CHECK(select_machine_current(presets, 1) == "Generic PLA");
+    // desktop parity: the first real machine brings its declared
+    // default_filament_profile (upstream load_selections, preferred printer)
+    CHECK(select_machine_current(presets, 1) == "Bambu PLA Basic @BBL X1C");
 
     // the resolved combination slices: no default-process relative-E trap
     orca_plater *plater = nullptr;
@@ -2515,8 +2524,9 @@ static void test_select_machine(const std::string &dir, const std::string &data_
     const std::string mk4_process = select_machine_current(presets, 2);
     CHECK(mk4_process != "Default Setting");
     // the engine's own update_compatible(Always) choice for the swapped,
-    // incompatible BBL filament (upstream PreferedFilamentsProfileMatch)
-    CHECK(select_machine_current(presets, 1) == "Generic PLA @System");
+    // incompatible BBL filament (upstream PreferedFilamentsProfileMatch
+    // keeps the filament family: the vendor-neutral Bambu PLA Basic)
+    CHECK(select_machine_current(presets, 1) == "Bambu PLA Basic @System");
     GUARD(g6, orca_plater_slice_to_gcode_with_presets(
                   plater, presets, gcode.c_str(), nullptr, nullptr, nullptr, &report));
     expect_ok(g6, "slice after vendor switch");

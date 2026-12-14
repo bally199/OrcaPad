@@ -37,7 +37,7 @@ CFLAGS=(
     -I"$DEPS/glu-libtess/include"
     -I"$DEPS/libigl" -I"$ROOT/Bridge/cache/Orca-deps-libnoise/src"
     -I"$DEPS/libnest2d/include"
-    -I"$DEPS/clipper2/Clipper2Lib/include" -I"$DEPS/expat/expat/lib"
+    -I"$DEPS/clipper2/Clipper2Lib/include" -I"$ROOT/Bridge/cache/expat/lib"
     -I"$DEPS/miniz"
     -I"$ROOT/Bridge/cache/cereal/include"
     -I/usr/include/eigen3
@@ -49,7 +49,7 @@ echo "==> compiling extract_config" >&2
     "$ROOT/Bridge/tools/extract_config.cpp" "$ARCHIVE" \
     -lboost_thread -lpthread -lm -lgmp -lmpfr -latomic
 
-echo "==> generating schema (pinned engine v2.4.2)" >&2
+echo "==> generating schema (pinned engine)" >&2
 "$OUT" > "$SCHEMA.tmp"
 # sanity: valid JSON, non-trivial size, contains the anchors the viewer needs
 python3 - "$SCHEMA.tmp" <<'EOF'

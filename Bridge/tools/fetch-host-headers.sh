@@ -11,7 +11,8 @@
 #
 # Pins (release archives are checksum-verified; Eigen is pinned by commit):
 #   boost 1.90.0   github.com/boostorg/boost release archive
-#   CGAL  6.1.1    github.com/CGAL/cgal release archive (library headers)
+#   CGAL  6.2.1    github.com/CGAL/cgal release archive — the same URL and
+#                  checksum as upstream OrcaSlicer 2.5 (deps/CGAL/CGAL.cmake)
 #   Eigen 3.4.0    gitlab.com/libeigen/eigen tag 3.4.0
 # gmp.h / mpfr.h are not fetched: they come from the host (Homebrew or apt).
 set -euo pipefail
@@ -23,8 +24,8 @@ trap 'rm -rf "$TMP"' EXIT
 
 BOOST_URL="https://github.com/boostorg/boost/releases/download/boost-1.90.0/boost-1.90.0-b2-nodocs.tar.xz"
 BOOST_SHA256="9e6bee9ab529fb2b0733049692d57d10a72202af085e553539a05b4204211a6f"
-CGAL_URL="https://github.com/CGAL/cgal/releases/download/v6.1.1/CGAL-6.1.1-library.tar.xz"
-CGAL_SHA256="37e9fffe48a83209b070e1914c6aa0a7bae8076749712ab78b53245e176e0e0e"
+CGAL_URL="https://github.com/CGAL/cgal/releases/download/v6.2.1/CGAL-6.2.1.zip"
+CGAL_SHA256="eebd737d9b7f0199647ba5c1f9f6c7a3d0651aacef9c2fd4dedc52da6c25edbe"
 EIGEN_REPO="https://gitlab.com/libeigen/eigen.git"
 EIGEN_TAG="3.4.0"
 EIGEN_COMMIT="3147391d946bb4b6c68edd901f2add6ac1f31f8c"
@@ -49,16 +50,17 @@ fi
 grep -q 'define BOOST_LIB_VERSION "1_90"' "$DEST/boost/version.hpp" ||
     { echo "FATAL: $DEST/boost is not boost 1.90" >&2; exit 1; }
 
-if [ ! -f "$DEST/CGAL/version.h" ]; then
-    echo "==> fetching CGAL 6.1.1 headers" >&2
-    fetch_verified "$CGAL_URL" "$CGAL_SHA256" "$TMP/cgal.tar.xz"
+# Re-fetched when a cached copy is another version (the pin moved 6.1.1 -> 6.2.1).
+if ! grep -q 'define CGAL_VERSION 6.2.1' "$DEST/CGAL/version.h" 2>/dev/null; then
+    echo "==> fetching CGAL 6.2.1 headers" >&2
+    fetch_verified "$CGAL_URL" "$CGAL_SHA256" "$TMP/cgal.zip"
     mkdir "$TMP/cgal"
-    tar -xJf "$TMP/cgal.tar.xz" -C "$TMP/cgal" CGAL-6.1.1/include/CGAL
+    unzip -q "$TMP/cgal.zip" 'CGAL-6.2.1/include/CGAL/*' -d "$TMP/cgal"
     rm -rf "$DEST/CGAL"
-    mv "$TMP/cgal/CGAL-6.1.1/include/CGAL" "$DEST/CGAL"
+    mv "$TMP/cgal/CGAL-6.2.1/include/CGAL" "$DEST/CGAL"
 fi
-grep -q 'define CGAL_VERSION 6.1.1' "$DEST/CGAL/version.h" ||
-    { echo "FATAL: $DEST/CGAL is not CGAL 6.1.1" >&2; exit 1; }
+grep -q 'define CGAL_VERSION 6.2.1' "$DEST/CGAL/version.h" ||
+    { echo "FATAL: $DEST/CGAL is not CGAL 6.2.1" >&2; exit 1; }
 
 if [ ! -f "$DEST/eigen3/Eigen/Core" ]; then
     echo "==> fetching Eigen 3.4.0 headers" >&2

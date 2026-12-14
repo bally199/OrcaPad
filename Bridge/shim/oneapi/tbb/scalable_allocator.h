@@ -12,6 +12,11 @@
 #include <new>
 #include <type_traits>
 
+// C entry points of tbbmalloc (OrcaSlicer 2.5's Clipper2 node allocator calls
+// them directly); same malloc/free backing as the allocator below.
+inline void *scalable_malloc(std::size_t size) { return std::malloc(size); }
+inline void scalable_free(void *ptr) { std::free(ptr); }
+
 namespace tbb {
 
 template <typename T>

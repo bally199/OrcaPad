@@ -127,6 +127,8 @@ void orca_result_dispose(orca_result *result) {
 
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/PresetCacheFormat.hpp"
+#include <boost/filesystem.hpp>
 #include "libslic3r/Geometry/ConvexHull.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/Print.hpp"
@@ -180,6 +182,13 @@ void set_data_dir(const std::string &path) {
 // Safe without locking: initialization occurs once and the string is never
 // mutated afterward.
 const std::string &data_dir() { return orcapad_data_dir; }
+
+// utils.cpp:2046 (OrcaSlicer 2.5.3), mirrored verbatim.
+bool is_vendor_installed(const std::string &vendor) {
+    const boost::filesystem::path dir = boost::filesystem::path(data_dir()) / PRESET_SYSTEM_DIR;
+    return boost::filesystem::exists(dir / (vendor + ".json"))
+        || VendorCacheFile::usable_version((dir / (vendor + ".opc")).string(), vendor).valid();
+}
 
 // --- utils.cpp adapters (same reason: macOS-only bits in the real TU) ----
 
@@ -298,6 +307,20 @@ static bool orcapad_has_listed_preset(
     return preset && !preset->is_default && preset->name == name;
 }
 
+/// The current name of the listed preset `name` refers to, or empty when
+/// there is none. A system preset renamed upstream still answers to its old
+/// name (profile "renamed_from", resolved by PresetCollection::find_preset
+/// since OrcaSlicer 2.5), so a selection stored by an earlier release keeps
+/// working — the desktop behaviour when it reloads stored selections.
+static std::string orcapad_listed_preset_name(
+    Slic3r::PresetCollection &collection, const char *name) {
+    const Slic3r::Preset *preset = collection.find_preset(name, false, true);
+    if (!preset || preset->is_default) return {};
+    if (preset->name == name) return preset->name;
+    const std::string *renamed = collection.get_preset_name_renamed(name);
+    return (renamed && preset->name == *renamed) ? preset->name : std::string();
+}
+
 // --- plate (bed) type: desktop Sidebar::update_presets / reset_bed_type_combox_choices
 
 static orca_bed_type_state orcapad_bed_type_state(Slic3r::PresetBundle &bundle) {
@@ -375,6 +398,14 @@ orca_result orca_presets_new(const char *data_dir_path, orca_presets **out) {
             if (preset.is_system) preset.is_visible = true;
         presets->bundle->update_compatible(
             Slic3r::PresetSelectCompatibleType::Always);
+        // With no machine chosen yet the process stays the default one:
+        // OrcaSlicer 2.5 ships process profiles without a compatible_printers
+        // list, which update_compatible would otherwise select for the
+        // "Default Printer" placeholder. orca_presets_select_machine adopts
+        // the chosen machine's declared default.
+        if (presets->bundle->printers.get_selected_preset().is_default &&
+            !presets->bundle->prints.get_selected_preset().is_default)
+            presets->bundle->prints.select_preset(0); // the first default preset
         orcapad_apply_default_bed_type(*presets->bundle);
         // Desktop keeps physical printers in the preset bundle; this fork's
         // GUI loads them from its own dir. OrcaPad's convention (documented):
@@ -443,28 +474,32 @@ orca_result orca_presets_list_name(orca_presets *presets, int32_t kind,
     });
 }
 
-orca_result orca_presets_select(orca_presets *presets, const char *machine,
-                                const char *filament, const char *process) {
+orca_result orca_presets_select(orca_presets *presets, const char *machine_name,
+                                const char *filament_name, const char *process_name) {
     constexpr const char *operation = "orca_presets_select";
     if (!presets)
         return orcapad_fail(ORCA_STATUS_INVALID_HANDLE, operation,
                             "presets handle is null");
-    if (!machine || !machine[0] || !filament || !filament[0] ||
-        !process || !process[0])
+    if (!machine_name || !machine_name[0] || !filament_name || !filament_name[0] ||
+        !process_name || !process_name[0])
         return orcapad_fail(ORCA_STATUS_INVALID_ARGUMENT, operation,
                             "preset name is empty");
 
     return orcapad_guard(operation, [&]() -> orca_result {
-        if (!orcapad_has_listed_preset(
-                presets->bundle->printers, machine))
+        // current names (a renamed system preset answers to its old name)
+        const std::string machine = orcapad_listed_preset_name(
+            presets->bundle->printers, machine_name);
+        if (machine.empty())
             return orcapad_fail(ORCA_STATUS_NOT_FOUND, operation,
                                 "machine preset was not found");
-        if (!orcapad_has_listed_preset(
-                presets->bundle->filaments, filament))
+        const std::string filament = orcapad_listed_preset_name(
+            presets->bundle->filaments, filament_name);
+        if (filament.empty())
             return orcapad_fail(ORCA_STATUS_NOT_FOUND, operation,
                                 "filament preset was not found");
-        if (!orcapad_has_listed_preset(
-                presets->bundle->prints, process))
+        const std::string process = orcapad_listed_preset_name(
+            presets->bundle->prints, process_name);
+        if (process.empty())
             return orcapad_fail(ORCA_STATUS_NOT_FOUND, operation,
                                 "process preset was not found");
 
@@ -500,19 +535,27 @@ orca_result orca_presets_select(orca_presets *presets, const char *machine,
 // filament, exactly like the desktop Sidebar combo (PresetBundle.cpp
 // load_selections + update_compatible(Always)).
 orca_result orca_presets_select_machine(orca_presets *presets,
-                                         const char *machine) {
+                                         const char *machine_name) {
     constexpr const char *operation = "orca_presets_select_machine";
     if (!presets)
         return orcapad_fail(ORCA_STATUS_INVALID_HANDLE, operation,
                             "presets handle is null");
-    if (!machine || !machine[0])
+    if (!machine_name || !machine_name[0])
         return orcapad_fail(ORCA_STATUS_INVALID_ARGUMENT, operation,
                             "machine name is empty");
 
     return orcapad_guard(operation, [&]() -> orca_result {
-        if (!orcapad_has_listed_preset(presets->bundle->printers, machine))
+        const std::string machine = orcapad_listed_preset_name(
+            presets->bundle->printers, machine_name);
+        if (machine.empty())
             return orcapad_fail(ORCA_STATUS_NOT_FOUND, operation,
                                 "machine preset was not found");
+        // No real machine was selected before: whatever process/filament the
+        // engine picked for the "Default Printer" placeholder carries no
+        // user intent (OrcaSlicer 2.5 ships process profiles compatible with
+        // every printer, which update_compatible selects for it).
+        const bool from_placeholder =
+            presets->bundle->printers.get_selected_preset().is_default;
         auto candidate =
             std::make_unique<Slic3r::PresetBundle>(*presets->bundle);
         candidate->printers.select_preset_by_name(machine, false);
@@ -524,7 +567,7 @@ orca_result orca_presets_select_machine(orca_presets *presets,
         // While the process/filament selection is still a default preset,
         // adopt the machine's declared defaults (upstream load_selections,
         // the ConfigWizard "BBS: set default print/filament profiles" path).
-        if (candidate->prints.get_selected_preset().is_default &&
+        if ((from_placeholder || candidate->prints.get_selected_preset().is_default) &&
             printer.config.has("default_print_profile")) {
             const std::string preferred =
                 printer.config.opt_string("default_print_profile");
@@ -532,7 +575,7 @@ orca_result orca_presets_select_machine(orca_presets *presets,
                 candidate->prints.find_preset(preferred, false, true) != nullptr)
                 candidate->prints.select_preset_by_name(preferred, true);
         }
-        if (candidate->filaments.get_selected_preset().is_default &&
+        if ((from_placeholder || candidate->filaments.get_selected_preset().is_default) &&
             printer.config.has("default_filament_profile")) {
             const auto &preferred = printer.config.option<
                 Slic3r::ConfigOptionStrings>("default_filament_profile")->values;
@@ -1666,7 +1709,7 @@ static Slic3r::TriangleMesh orcapad_shape_mesh(int32_t shape, double size_mm,
     case ORCA_SHAPE_SPHERE: return TriangleMesh(Slic3r::its_make_sphere(0.5 * size_mm, PI / 90.0));
     case ORCA_SHAPE_CONE: return TriangleMesh(Slic3r::its_make_cone(0.5 * size_mm, size_mm));
     case ORCA_SHAPE_DISC: return TriangleMesh(Slic3r::its_make_cylinder(0.5 * size_mm, 0.2));
-    case ORCA_SHAPE_TORUS: return TriangleMesh(Slic3r::its_make_torus(0.5 * size_mm, 0.125 * size_mm, PI / 60.0));
+    case ORCA_SHAPE_TORUS: return TriangleMesh(Slic3r::its_make_torus(0.5 * size_mm, 0.125 * size_mm, PI / 60.0, PI / 60.0));
     case ORCA_SHAPE_SLAB:
         return TriangleMesh(Slic3r::its_make_cube(
             instance_bb.size().x() * 1.5, instance_bb.size().y() * 1.5,
@@ -1696,9 +1739,10 @@ static bool orcapad_valid_transform(const orca_instance_transform &transform) {
 /// ModelObject::instance_bounding_box) touches z = 0.
 static void orcapad_rest_on_bed(Slic3r::ModelObject *object,
                                 Slic3r::ModelInstance *instance) {
-    // Desktop ModelInstance::auto_drop: a disabled flag keeps the instance
-    // floating after transforms (no snap-to-bed; under-bed allowed).
-    if (!instance->auto_drop) return;
+    // Desktop ModelObject::auto_drop (per object since OrcaSlicer 2.5; the
+    // flag is shared by every instance): disabled keeps the object floating
+    // after transforms (no snap-to-bed; under-bed allowed).
+    if (!object->auto_drop) return;
     object->invalidate_bounding_box();
     const Slic3r::BoundingBoxf3 box = object->instance_bounding_box(*instance);
     if (!box.defined) return;
@@ -4229,8 +4273,9 @@ orca_result orca_plater_instance_set_auto_drop(orca_plater *plater,
             return orcapad_fail(ORCA_STATUS_INTERNAL_INVARIANT, operation,
                                 "document revision is exhausted");
         OrcapadMutation mutation(*plater, auto_drop ? "Auto drop" : "Keep floating");
+        // OrcaSlicer 2.5 moved the flag from the instance to the object.
+        object->auto_drop = auto_drop != 0;
         for (Slic3r::ModelInstance *instance : targets) {
-            instance->auto_drop = auto_drop != 0;
             if (auto_drop) orcapad_rest_on_bed(object, instance);
         }
         *out_revision = mutation.commit();
@@ -4351,7 +4396,7 @@ orca_result orca_plater_volume_paint_fill(orca_plater *plater,
             selector.seed_fill_select_triangles(
                 hit_mesh, facet, trafo_no_translate,
                 Slic3r::TriangleSelector::ClippingPlane{},
-                static_cast<float>(angle_deg), 0.0f, false);
+                static_cast<float>(angle_deg), 0.0f, Slic3r::Vec3f::UnitZ(), false);
         } else {
             selector.bucket_fill_select_triangles(
                 hit_mesh, facet, Slic3r::TriangleSelector::ClippingPlane{},
@@ -6592,7 +6637,7 @@ orca_result orca_plater_snapshot(orca_plater *plater,
                     model_instance->get_scaling_factor();
                 instance.mirrored = model_instance->is_left_handed() ? 1 : 0;
                 instance.printable = model_instance->printable ? 1 : 0;
-                instance.auto_drop = model_instance->auto_drop ? 1 : 0;
+                instance.auto_drop = model_instance->get_object()->auto_drop ? 1 : 0;
                 const Slic3r::Vec3d offset = model_instance->get_offset();
                 instance.transform.offset_x = offset.x();
                 instance.transform.offset_y = offset.y();
@@ -7376,14 +7421,15 @@ static orca_result orcapad_run_print(const char *operation,
         try {
             // Desktop BackgroundSlicingProcess::validate: errors refuse the
             // slice, warnings are surfaced.
-            Slic3r::StringObjectException validate_warning;
-            const Slic3r::StringObjectException error = print.validate(&validate_warning);
+            std::vector<Slic3r::StringObjectException> validate_warnings;
+            const Slic3r::StringObjectException error = print.validate(&validate_warnings);
             if (!error.string.empty())
                 return orcapad_fail(ORCA_STATUS_INVALID_CONFIGURATION, operation,
                                     error.string.c_str());
-            if (!validate_warning.string.empty())
-                warnings.push_back({ORCA_SLICE_WARNING_WARNING, ORCA_SLICE_SOURCE_VALIDATE,
-                                    validate_warning.opt_key, validate_warning.string, ""});
+            for (const Slic3r::StringObjectException &validate_warning : validate_warnings)
+                if (!validate_warning.string.empty())
+                    warnings.push_back({ORCA_SLICE_WARNING_WARNING, ORCA_SLICE_SOURCE_VALIDATE,
+                                        validate_warning.opt_key, validate_warning.string, ""});
 
             print.set_status_callback(
                 [progress, ctx](const Slic3r::PrintBase::SlicingStatus &status) {
@@ -8873,6 +8919,46 @@ static orca_result orcapad_target_instances(
     return orcapad_ok();
 }
 
+/// Desktop OrientJob.cpp setMinimalSupportAreaPrams (a file-static there, so
+/// the values are mirrored here; OrcaSlicer 2.5 replaced OrientParamsArea).
+static void orcapad_minimal_support_area_params(Slic3r::orientation::OrientParams &out) {
+    out.TAR_A = 0.015f;
+    out.TAR_B = 0.177f;
+    out.RELATIVE_F = 20;
+    out.CONTOUR_F = 0.5f;
+    out.BOTTOM_F = 2.5f;
+    out.BOTTOM_HULL_F = 0.1f;
+    out.TAR_C = 0.1f;
+    out.TAR_D = 1;
+    out.TAR_E = 0.0115f;
+    out.FIRST_LAY_H = 0.2f;
+    out.VECTOR_TOL = -0.00083f;
+    out.NEGL_FACE_SIZE = 0.01f;
+    out.ASCENT = -0.5f;
+    out.PLAFOND_ADV = 0.0599f;
+    out.CONTOUR_AMOUNT = 0.0182427f;
+    out.OV_H = 2.574f;
+    out.height_offset = 2.3728f;
+    out.height_log = 0.041375f;
+    out.height_log_k = 1.9325457f;
+    out.LAF_MAX = 0.999f;
+    out.LAF_MIN = 0.97f;
+    out.TAR_LAF = 0.001f;
+    out.TAR_PROJ_AREA = 0.1f;
+    out.BOTTOM_MIN = 0.1f;
+    out.BOTTOM_MAX = 2000;
+    out.height_to_bottom_hull_ratio_MIN = 1;
+    out.BOTTOM_HULL_MAX = 2000;
+    out.APPERANCE_FACE_SUPP = 3;
+    out.overhang_angle = 60.f;
+    out.use_low_angle_face = true;
+    out.min_volume = false;
+    out.fun_dir = {};
+    out.parallel = true;
+    out.progressind = {};
+    out.stopcondition = {};
+}
+
 orca_result orca_plater_orient(orca_plater *plater, orca_presets *presets,
                                orca_object_id object_id,
                                orca_instance_id instance_id,
@@ -8924,12 +9010,10 @@ orca_result orca_plater_orient(orca_plater *plater, orca_presets *presets,
             selected.emplace_back(std::move(om));
         }
         Slic3r::orientation::OrientParams params;
-        Slic3r::orientation::OrientParamsArea params_area;
-        memcpy(&params, &params_area, sizeof(params));
+        orcapad_minimal_support_area_params(params);
         params.min_volume = false;
-        // OrientJob.cpp does the same: the area params carry EMPTY
-        // std::function members, so both callbacks must be set after memcpy
-        // (a null progressind would throw bad_function_call inside _orient).
+        // Both callbacks must be set: a null progressind would throw
+        // bad_function_call inside _orient.
         params.progressind = [](unsigned, std::string) {};
         params.stopcondition = []() { return false; };
         Slic3r::orientation::orient(selected, unselected, params);

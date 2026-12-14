@@ -34,7 +34,7 @@ bool load_step(const char *, Model *, bool &,
                StepIsUtf8Fn, long &) {
     orcapad_unsupported("STEP import");
 }
-Step::Step(fs::path, ImportStepProgressFn, StepIsUtf8Fn) {}
+Step::Step(boost::filesystem::path, ImportStepProgressFn, StepIsUtf8Fn) {}
 Step::Step(std::string, ImportStepProgressFn, StepIsUtf8Fn) {}
 Step::~Step() = default;
 Step::Step_Status Step::load() {
@@ -54,6 +54,7 @@ Step::Step_Status Step::mesh(Model *, bool &, bool, double, double) {
 #include "libslic3r/Format/DRC.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Format/svg.hpp"
+#include "libslic3r/MeshBoolean.hpp"
 #include "libslic3r/Utils.hpp"
 #include <unistd.h>
 
@@ -72,13 +73,19 @@ std::string make_temp_stl_with_modelio(const std::string &) {
 }
 
 // --- MeshBoolean (CGAL/mcut wall) ---
-#include "libslic3r/MeshBoolean.hpp"
 namespace MeshBoolean { namespace mcut {
-bool make_boolean(const TriangleMesh &, const TriangleMesh &,
+void make_boolean(const TriangleMesh &, const TriangleMesh &,
                   std::vector<TriangleMesh> &, const std::string &) {
     orcapad_unsupported("mesh boolean");
 }
 }} // namespace MeshBoolean::mcut
+// OrcaSlicer 2.5 texture displacement unwraps painted patches with CGAL LSCM
+// (MeshBoolean.cpp, same wall).
+namespace MeshBoolean { namespace cgal {
+std::optional<std::vector<Vec2f>> parameterize_lscm(const indexed_triangle_set &) {
+    orcapad_unsupported("texture UV unwrap (mesh boolean backend)");
+}
+}} // namespace MeshBoolean::cgal
 
 } // namespace Slic3r
 
@@ -142,13 +149,13 @@ static bool orcapad_layer_id_match(const std::string &pattern, int layer_id) {
     }
 }
 
-void save_string_file(const fs::path &path, const std::string &data) {
+void save_string_file(const boost::filesystem::path &path, const std::string &data) {
     std::ofstream f(path.string(), std::ios::binary | std::ios::trunc);
     if (!f) orcapad_unsupported("save_string_file open failed");
     f.write(data.data(), (std::streamsize)data.size());
     if (!f) orcapad_unsupported("save_string_file write failed");
 }
-void load_string_file(const fs::path &path, std::string &out) {
+void load_string_file(const boost::filesystem::path &path, std::string &out) {
     std::ifstream f(path.string(), std::ios::binary);
     if (!f) orcapad_unsupported("load_string_file open failed");
     out.assign((std::istreambuf_iterator<char>(f)),
@@ -211,11 +218,31 @@ size_t get_utf8_sequence_length(const char *seq, size_t size) {
 } // namespace Slic3r
 
 // --- png debug output (EdgeGrid debug dumps; libpng not ported) ---
+#include "libslic3r/PNGReadWrite.hpp"
 namespace Slic3r { namespace png {
-void write_rgb_to_file_scaled(const std::string &, size_t, size_t,
+bool write_rgb_to_file_scaled(const std::string &, size_t, size_t,
                               const std::vector<unsigned char> &, size_t) {
     // Debug-only dump helper; fails loudly rather than silently faking output.
     throw std::runtime_error("OrcaPad: png debug output not supported");
+}
+}} // namespace Slic3r::png
+
+// --- png decoding (PNGReadWrite.cpp; libpng not ported). OrcaSlicer 2.5's
+// texture displacement reads height maps through these. is_png is the real
+// check (the 8-byte PNG signature, what png_check_sig compares); decoding
+// fails loudly instead of returning a blank image. ---
+#include "libslic3r/PNGReadWrite.hpp"
+#include <cstring>
+namespace Slic3r { namespace png {
+bool is_png(const ReadBuf &pngbuf) {
+    static const unsigned char signature[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+    return pngbuf.buf != nullptr && pngbuf.sz >= 8 && std::memcmp(pngbuf.buf, signature, 8) == 0;
+}
+bool decode_png(IStream &, ImageGreyscale &) {
+    throw Slic3r::RuntimeError("OrcaPad: png decoding not supported in this build (dependency not yet ported)");
+}
+bool decode_colored_png(const ReadBuf &, ImageColorscale &) {
+    throw Slic3r::RuntimeError("OrcaPad: png decoding not supported in this build (dependency not yet ported)");
 }
 }} // namespace Slic3r::png
 
@@ -225,11 +252,167 @@ void write_rgb_to_file_scaled(const std::string &, size_t, size_t,
 
 // --- rename (utils.cpp wall; zip wrappers are the real miniz_extension.cpp) ---
 #include "miniz_extension.hpp"
+#include <cerrno>
 #include <cstdio>
 namespace Slic3r {
+// utils.cpp:818 (OrcaSlicer 2.5.3, non-Windows branch), mirrored verbatim.
 std::error_code rename_file(const std::string &from, const std::string &to) {
-    return std::rename(from.c_str(), to.c_str()) == 0
-        ? std::error_code{} : std::make_error_code(std::errc::io_error);
+    // rename(2) replaces an existing target atomically; removing it first would
+    // leave a window in which the file does not exist at all.
+    if (std::rename(from.c_str(), to.c_str()) == 0)
+        return {};
+    const int err = errno;
+    const bool worth_retrying = err != ENOENT && err != EXDEV && err != ENOTDIR && err != EISDIR;
+    if (worth_retrying && std::remove(to.c_str()) == 0 && std::rename(from.c_str(), to.c_str()) == 0)
+        return {};
+    return std::make_error_code(static_cast<std::errc>(err));
+}
+} // namespace Slic3r
+
+// --- OrcaSlicer 2.5 utils.cpp additions (same wall as above): mirrored
+// verbatim from the pinned utils.cpp, non-Windows branches. ---
+#include <boost/filesystem.hpp>
+#include <boost/log/trivial.hpp>
+#include <algorithm>
+#include <atomic>
+#include <cerrno>
+#include <cmath>
+#include <iomanip>
+#include <initializer_list>
+#include <mutex>
+#include <set>
+#include <sstream>
+#include <string_view>
+namespace Slic3r {
+
+// utils.cpp:841
+static std::error_code write_whole_file(const std::string &path, std::initializer_list<std::string_view> chunks, bool binary)
+{
+    errno = 0;
+    FILE *file = std::fopen(path.c_str(), binary ? "wb" : "w");
+    if (file == nullptr)
+        return std::make_error_code(errno != 0 ? static_cast<std::errc>(errno) : std::errc::io_error);
+    bool ok = true;
+    for (const std::string_view chunk : chunks)
+        ok = ok && std::fwrite(chunk.data(), 1, chunk.size(), file) == chunk.size();
+    ok = ok && std::fflush(file) == 0;
+    const int err = ok ? 0 : errno;
+    ok = std::fclose(file) == 0 && ok;
+    if (ok)
+        return {};
+    return std::make_error_code(err != 0 ? static_cast<std::errc>(err) : std::errc::io_error);
+}
+
+// utils.cpp:862
+static std::error_code write_in_place(const std::string &path, std::initializer_list<std::string_view> chunks, bool binary)
+{
+    static auto *mutex = new std::mutex();
+    std::lock_guard<std::mutex> guard(*mutex);
+    return write_whole_file(path, chunks, binary);
+}
+
+// utils.cpp:869
+std::error_code write_file_atomically(const std::string &path, std::initializer_list<std::string_view> chunks, bool binary)
+{
+    boost::system::error_code bec;
+    const boost::filesystem::file_status target = boost::filesystem::symlink_status(path, bec);
+    const bool target_exists = ! bec && boost::filesystem::exists(target);
+    if (target_exists && boost::filesystem::is_symlink(target)) {
+        const boost::filesystem::path resolved = boost::filesystem::canonical(path, bec);
+        if (! bec && boost::filesystem::is_regular_file(resolved, bec))
+            return write_file_atomically(resolved.string(), chunks, binary);
+    }
+    if (target_exists && ! boost::filesystem::is_regular_file(target))
+        return write_in_place(path, chunks, binary);
+
+    static std::atomic<unsigned> counter{0};
+    const std::string tmp_path = path + "." + std::to_string(get_current_pid()) + "." + std::to_string(counter++) + ".tmp";
+    if (const std::error_code ec = write_whole_file(tmp_path, chunks, binary)) {
+        std::remove(tmp_path.c_str());
+        if (! target_exists)
+            return ec;
+        BOOST_LOG_TRIVIAL(warning) << "Cannot create a temporary beside " << path << " (" << ec.message() << "); writing in place";
+        return write_in_place(path, chunks, binary);
+    }
+    if (target_exists)
+        boost::filesystem::permissions(tmp_path, target.permissions(), bec);
+    if (const std::error_code ec = rename_file(tmp_path, path)) {
+        std::remove(tmp_path.c_str());
+        BOOST_LOG_TRIVIAL(warning) << "Cannot replace " << path << " (" << ec.message() << "); writing in place";
+        return write_in_place(path, chunks, binary);
+    }
+    return {};
+}
+
+// utils.cpp:1292
+bool is_path_within_root(const std::string &rel_path, const boost::filesystem::path &root)
+{
+    auto is_separator = [](char c) { return c == '/' || c == '\\'; };
+    if (rel_path.empty() || is_separator(rel_path.front()) || (rel_path.size() > 1 && rel_path[1] == ':'))
+        return false;
+    // The filesystem calls stop at a NUL, so they would act on a shorter path than the one checked here.
+    if (rel_path.find('\0') != std::string::npos)
+        return false;
+    for (size_t start = 0; start <= rel_path.size();) {
+        size_t end = start;
+        while (end < rel_path.size() && !is_separator(rel_path[end]))
+            ++end;
+        if (rel_path.compare(start, end - start, "..") == 0)
+            return false;
+        start = end + 1;
+    }
+    // Resolve against the canonical root so a symlink inside it cannot lead back out.
+    try {
+        std::string root_str = boost::filesystem::weakly_canonical(root).string();
+        while (!root_str.empty() && (root_str.back() == '/' || root_str.back() == boost::filesystem::path::preferred_separator))
+            root_str.pop_back();
+        const std::string full_str = boost::filesystem::weakly_canonical(root / rel_path).string();
+        return full_str.compare(0, root_str.size(), root_str) == 0 &&
+               (full_str.size() == root_str.size() || full_str[root_str.size()] == boost::filesystem::path::preferred_separator);
+    } catch (const boost::filesystem::filesystem_error &) {
+        return false;
+    }
+}
+
+// utils.cpp:2333 (non-WIN32 branch)
+boost::filesystem::path extended_path(const boost::filesystem::path &path) { return path; }
+
+// utils.cpp:1812
+std::string format_diameter_to_str(double diameter, int precision)
+{
+    double candidates[] = {0.2, 0.4, 0.6, 0.8};
+    double best = *std::min_element(std::begin(candidates), std::end(candidates), [diameter](double a, double b) { return std::abs(a - diameter) < std::abs(b - diameter); });
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(precision) << best;
+    return oss.str();
+}
+
+// (is_vendor_installed reads data_dir() and lives beside that adapter in
+// orca_bridge.cpp, so tools linking the engine archive without the bridge
+// do not pull the bridge in through this file.)
+
+// utils.cpp:2078
+std::set<std::string> vendor_names_in(const boost::filesystem::path &dir)
+{
+    std::set<std::string> names;
+    for (auto &dir_entry : boost::filesystem::directory_iterator(dir)) {
+        const auto &path = dir_entry.path();
+        if (Slic3r::is_json_file(path.string()) || path.extension() == ".opc")
+            names.insert(path.stem().string());
+    }
+    return names;
+}
+
+} // namespace Slic3r
+
+// --- glTF / FBX textured import (blocked on the assimp library, which is
+// not part of the closure): the importer's own failure contract — false plus
+// a message — so Model::read_from_file reports the file as unreadable. ---
+#include "libslic3r/Format/AssimpImport.hpp"
+namespace Slic3r {
+bool load_assimp_textured_model(const std::string &, TexturedMesh &, std::string *error_message) {
+    if (error_message) *error_message = "glTF and FBX import are not available in this build";
+    return false;
 }
 } // namespace Slic3r
 

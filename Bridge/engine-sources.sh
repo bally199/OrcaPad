@@ -36,7 +36,7 @@ engine_sources() {
 
     # libslic3r geometry subset (grows link-error-driven)
     for f in libslic3r.cpp Point.cpp Line.cpp MultiPoint.cpp Polygon.cpp Polyline.cpp \
-             BoundingBox.cpp ExPolygon.cpp ClipperUtils.cpp clipper.cpp \
+             BoundingBox.cpp ExPolygon.cpp ClipperUtils.cpp \
              Circle.cpp ArcFitter.cpp Geometry.cpp Geometry/ConvexHull.cpp \
              Geometry/MedialAxis.cpp Geometry/Voronoi.cpp Geometry/VoronoiUtils.cpp \
              Geometry/VoronoiUtilsCgal.cpp Geometry/VoronoiOffset.cpp ShortestPath.cpp \
@@ -74,7 +74,7 @@ engine_sources() {
              Algorithm/LineSplit.cpp Algorithm/RegionExpansion.cpp \
              SLA/IndexedMesh.cpp SVG.cpp \
              FilamentGroupUtils.cpp ParameterUtils.cpp ShortEdgeCollapse.cpp \
-             IntersectionPoints.cpp FlushVolPredictor.cpp Geometry/Circle.cpp Clipper2Utils.cpp TriangleSetSampling.cpp FaceDetector.cpp TriangleSelector.cpp BuildVolume.cpp Extruder.cpp PrincipalComponents2D.cpp MultiMaterialSegmentation.cpp FilamentGroup.cpp ContourZ.cpp Feature/Interlocking/InterlockingGenerator.cpp Feature/Interlocking/VoxelUtils.cpp calib.cpp MaterialType.cpp FlushVolCalc.cpp NormalUtils.cpp \
+             IntersectionPoints.cpp FlushVolPredictor.cpp Geometry/Circle.cpp TriangleSetSampling.cpp FaceDetector.cpp TriangleSelector.cpp BuildVolume.cpp Extruder.cpp PrincipalComponents2D.cpp MultiMaterialSegmentation.cpp FilamentGroup.cpp ContourZ.cpp Feature/Interlocking/InterlockingGenerator.cpp Feature/Interlocking/VoxelUtils.cpp calib.cpp MaterialType.cpp FlushVolCalc.cpp NormalUtils.cpp \
              Preset.cpp PresetBundle.cpp AppConfig.cpp \
              miniz_extension.cpp Format/3mf.cpp Format/bbs_3mf.cpp NSVGUtils.cpp \
              Emboss.cpp ExPolygonsIndex.cpp Orient.cpp CutUtils.cpp \
@@ -85,6 +85,34 @@ engine_sources() {
             Format/objparser.cpp) printf 'cxx\t%s\t-include memory\n' "$SRC/libslic3r/$f" ;;
             *) printf 'cxx\t%s\n' "$SRC/libslic3r/$f" ;;
         esac
+    done
+
+    # --- added by OrcaSlicer 2.5 (belt printers, IDEX/IMEX, multi-nozzle,
+    # exclusion volumes, mixed filaments, precise seam, preset cache) ---
+    for f in BeltBrim.cpp BeltGCode.cpp BeltPurge.cpp BeltSliceStrategy.cpp BeltTransform.cpp \
+             ClipperZUtils.cpp ConnectedBodies.cpp ExclusionVolumeGeometry.cpp FilamentMixer.cpp \
+             IMEXArrange.cpp IMEXHelpers.cpp IMEXZones.cpp InstanceLock.cpp MultiNozzleUtils.cpp \
+             PresetCacheFormat.cpp PublishSettings.cpp Zipper.cpp \
+             Fill/AdaptiveInfillField.cpp Fill/FillCornerSmoothing.cpp Fill/FillSpiralInset.cpp \
+             GCode/BeltBackTransform.cpp GCode/BeltKinematics.cpp \
+             GCode/ElegooGCodeProcessorHelper.cpp GCode/ExclusionVolumePathCheck.cpp \
+             GCode/ExclusionVolumeTravelAvoidance.cpp GCode/GCodeStatistics.cpp \
+             GCode/MachineFrameTransform.cpp GCode/MachineKinematics.cpp \
+             GCode/OrderingStrategies.cpp GCode/PreciseSeam.cpp GCode/SeamContour.cpp \
+             GCode/WipePathHelpers.cpp GCode/WipeTowerEstimate.cpp \
+             Support/BeltFloorContext.cpp; do
+        printf 'cxx\t%s\n' "$SRC/libslic3r/$f"
+    done
+
+    # 2.5 mesh repair (CGAL) and texture displacement (3MF round-trips its layers)
+    for f in ColorDecomposeRecipe.cpp MeshRepair.cpp TextureDisplacement.cpp \
+             TextureBake/TextureBakeDebug.cpp TextureBake/TextureBakeDecimate.cpp \
+             TextureBake/TextureBakeDisplace.cpp TextureBake/TextureBakeFlip.cpp \
+             TextureBake/TextureBakeIndex.cpp TextureBake/TextureBakeMesh.cpp \
+             TextureBake/TextureBakePipeline.cpp TextureBake/TextureBakeRegularize.cpp \
+             TextureBake/TextureBakeRelocate.cpp TextureBake/TextureBakeRepair.cpp \
+             TextureBake/TextureBakeSubdivide.cpp; do
+        printf 'cxx\t%s\n' "$SRC/libslic3r/$f"
     done
 
     # infills
@@ -124,18 +152,26 @@ engine_sources() {
     # vendored semver (version parsing)
     printf 'c\t%s\n' "$DEPS/semver/semver.c"
 
-    # vendored clipper1 Z-variant (VoronoiUtils / MM segmentation)
-    printf 'cxx\t%s\n' "$DEPS/clipper/clipper_z.cpp"
-
-    # vendored clipper2 (Clipper2Utils / Fill paths)
-    for f in clipper.engine clipper.offset clipper.rectclip clipper.minkowski; do
-        [ -f "$DEPS/clipper2/Clipper2Lib/src/$f.cpp" ] &&
-            printf 'cxx\t%s\n' "$DEPS/clipper2/Clipper2Lib/src/$f.cpp"
+    # vendored Clipper2 — EXACT list of deps_src/clipper2/CMakeLists.txt
+    # (v2.5 dropped Clipper1 entirely; the Z variant is clipper2_z.cpp)
+    for f in clipper.engine clipper.offset clipper.rectclip clipper.triangulation clipper2_z; do
+        printf 'cxx\t%s\n' "$DEPS/clipper2/Clipper2Lib/src/$f.cpp"
     done
 
-    # vendored expat (XML for AMF/3mf metadata)
-    for f in xmlparse xmltok xmlrole; do
-        printf 'c\t%s\n' "$DEPS/expat/$f.c"
+    # expat 2.10.0 (XML for AMF/3mf metadata) — no longer vendored upstream
+    # (deps/EXPAT/EXPAT.cmake); fetched into Bridge/cache/, configured by
+    # Bridge/shim/expat/expat_config.h
+    # (entropy source files follow expat_config.h: arc4random_buf on Apple,
+    # getrandom + /dev/urandom elsewhere — expat's own build picks the same way)
+    local expat_files="xcs xmlparse xmltok xmlrole"
+    if [ "$(uname -s)" = Darwin ]; then
+        expat_files="$expat_files random_arc4random_buf"
+    else
+        expat_files="$expat_files random_getrandom random_dev_urandom"
+    fi
+    for f in $expat_files; do
+        printf 'c\t%s\t%s\n' "$ROOT/Bridge/cache/expat/lib/$f.c" \
+            "-DHAVE_EXPAT_CONFIG_H -I$ROOT/Bridge/shim/expat"
     done
 
     # vendored miniz (zip I/O)
@@ -245,6 +281,28 @@ engine_fetch_deps() {
     fi
     [ -f "$ROOT/Bridge/cache/cereal/include/cereal/access.hpp" ] ||
         { echo "FATAL: cereal fetch failed" >&2; return 1; }
+    # expat 2.10.0: the release archive and checksum upstream's own
+    # deps/EXPAT/EXPAT.cmake pins.
+    if [ ! -f "$ROOT/Bridge/cache/expat/lib/xmlparse.c" ]; then
+        echo "==> fetching expat 2.10.0 into Bridge/cache/" >&2
+        local tmp; tmp="$(mktemp -d)"
+        curl -fsSL --retry 3 -o "$tmp/expat.tar.gz" \
+            "https://github.com/libexpat/libexpat/releases/download/R_2_10_0/expat-2.10.0.tar.gz"
+        local got
+        if command -v sha256sum >/dev/null 2>&1; then
+            got="$(sha256sum "$tmp/expat.tar.gz" | cut -d' ' -f1)"
+        else
+            got="$(shasum -a 256 "$tmp/expat.tar.gz" | cut -d' ' -f1)"
+        fi
+        [ "$got" = "5466a341f9c692ef7a958a6881311be597f8e1ce345984cf78414f54793dea4c" ] ||
+            { echo "FATAL: expat archive checksum mismatch ($got)" >&2; rm -rf "$tmp"; return 1; }
+        tar -xzf "$tmp/expat.tar.gz" -C "$tmp"
+        rm -rf "$ROOT/Bridge/cache/expat"
+        mv "$tmp/expat-2.10.0" "$ROOT/Bridge/cache/expat"
+        rm -rf "$tmp"
+    fi
+    [ -f "$ROOT/Bridge/cache/expat/lib/expat.h" ] ||
+        { echo "FATAL: expat fetch failed" >&2; return 1; }
     # oneTBB v2022.3.0, pinned by commit. One local change to the fetched
     # copy: __TBB_RESUMABLE_TASKS becomes overridable, and both builds
     # compile with it OFF (the engine never suspends tasks, and the feature

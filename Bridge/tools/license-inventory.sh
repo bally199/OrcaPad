@@ -42,19 +42,14 @@ DEPS="$ROOT/upstream/orcaslicer/deps_src"
 classify() {
     local p="$1"
     case "$p" in
-        "$SRC"/*)
-            case "$(basename "$p")" in
-                # clipper 6.x vendored inside the engine tree (BSL header)
-                clipper.cpp) echo "Clipper 1|BSL-1.0|code" ;;
-                *) echo "OrcaSlicer engine|AGPL-3.0|code" ;;
-            esac ;;
+        "$SRC"/*)                echo "OrcaSlicer engine|AGPL-3.0|code" ;;
         "$DEPS/admesh"/*)        echo "ADMesh|GPL-2.0-or-later|code" ;;
         "$DEPS/qhull"/*)         echo "Qhull|Qhull (permissive)|code" ;;
         "$DEPS/glu-libtess"/*)   echo "glu-libtess|SGI-FreeB-2.0|code" ;;
         "$DEPS/semver"/*)        echo "semver.c|MIT|code" ;;
-        "$DEPS/clipper"/*)       echo "Clipper 1|BSL-1.0|code" ;;
         "$DEPS/clipper2"/*)      echo "Clipper2|BSL-1.0|code" ;;
-        "$DEPS/expat"/*)         echo "Expat|MIT|code" ;;
+        "$ROOT/Bridge/cache/expat"/*)   echo "Expat 2.10.0|MIT|code" ;;
+        "$ROOT/Bridge/cache/oneTBB"/*)  echo "oneTBB 2022.3.0|Apache-2.0|code" ;;
         "$DEPS/miniz"/*)         echo "miniz|MIT|code" ;;
         "$DEPS/qoi"/*)           echo "QOI|MIT|code" ;;
         "$DEPS/nanosvg"/*)       echo "NanoSVG|Zlib|code" ;;
@@ -80,7 +75,7 @@ HEADER_ONLY=(
     "NanoSVG|Zlib|headers|upstream/orcaslicer/deps_src/nanosvg/nanosvg.h (compiled via Bridge/engine-cxx/nanosvg_impl.cpp)"
     "Eigen 3 (host headers)|MPL-2.0|headers|/usr/include/eigen3 (vendored into the release source archive)"
     "Boost 1.90 headers (host)|BSL-1.0|headers|/usr/include/boost (tag-matched to Bridge/cache/boost-*-1.90 sources)"
-    "CGAL 6.1.1 headers (host)|GPL-3.0-or-later / LGPL-3.0-or-later|headers|/usr/include/CGAL (per-package; core geometry is GPL-3+)"
+    "CGAL 6.2.1 headers (host)|GPL-3.0-or-later / LGPL-3.0-or-later|headers|/usr/include/CGAL (per-package; core geometry is GPL-3+)"
     "GMP 6 headers (host)|GPL-2.0-or-later or LGPL-3.0-or-later (dual)|headers|/usr/include/x86_64-linux-gnu/gmp.h (LGPL-3+ branch relied on)"
     "MPFR 4.2 headers (host)|LGPL-3.0-or-later|headers|/usr/include/mpfr.h"
     "cereal 1.3.0|BSD-3-Clause|headers|Bridge/cache/cereal/LICENSE"
@@ -91,14 +86,14 @@ HEADER_ONLY=(
 # ---------------------------------------------------------------------------
 EVIDENCE=(
     "OrcaSlicer engine|AGPL-3.0|code|upstream/orcaslicer/LICENSE.txt"
-    "OrcaPad Bridge|AGPL-3.0-only|code|LICENSE (repo root; Bridge adapters and platform shims are OrcaPad-authored — no upstream TBB/OpenSSL/OCCT code is distributed)"
+    "OrcaPad Bridge|AGPL-3.0-only|code|LICENSE (repo root; Bridge adapters and platform shims are OrcaPad-authored — no upstream OpenSSL/OCCT code is distributed)"
     "ADMesh|GPL-2.0-or-later|code|upstream/orcaslicer/deps_src/admesh/stl.h (license headers)"
     "Qhull|Qhull (permissive)|code|upstream/orcaslicer/deps_src/qhull/COPYING.txt"
     "glu-libtess|SGI-FreeB-2.0|code|upstream/orcaslicer/deps_src/glu-libtess/src/dict.c (license headers)"
     "semver.c|MIT|code|upstream/orcaslicer/deps_src/semver/semver.c (license header)"
-    "Clipper 1|BSL-1.0|code|upstream/orcaslicer/deps_src/clipper/clipper.cpp + src/libslic3r/clipper.cpp (license headers)"
     "Clipper2|BSL-1.0|code|upstream/orcaslicer/deps_src/clipper2 (license headers)"
-    "Expat|MIT|code|upstream/orcaslicer/deps_src/expat/COPYING"
+    "Expat 2.10.0|MIT|code|Bridge/cache/expat/COPYING (libexpat release R_2_10_0; same archive and checksum as upstream deps/EXPAT)"
+    "oneTBB 2022.3.0|Apache-2.0|code|Bridge/cache/oneTBB/LICENSE.txt (uxlfoundation/oneTBB tag v2022.3.0, pinned by commit)"
     "miniz|MIT|code|upstream/orcaslicer/deps_src/miniz/LICENSE"
     "QOI|MIT|code|upstream/orcaslicer/deps_src/qoi/qoi.h (license header)"
     "libnoise|LGPL-2.1-or-later|code|Bridge/cache/Orca-deps-libnoise/src/noise.h (license headers; fetched from SoftFever/Orca-deps)"
@@ -118,7 +113,8 @@ LICDIR_TEXTS=(
     "LGPL-3.0.txt|upstream/orcaslicer/deps_src/libnest2d/LICENSE.txt"
     "MPL-2.0.txt|/usr/share/common-licenses/MPL-2.0"
     "BSD-3-Clause.txt|/usr/share/common-licenses/BSD"
-    "MIT-Expat.txt|upstream/orcaslicer/deps_src/expat/COPYING"
+    "MIT-Expat.txt|Bridge/cache/expat/COPYING"
+    "Apache-2.0.txt|Bridge/cache/oneTBB/LICENSE.txt"
     "Qhull.txt|upstream/orcaslicer/deps_src/qhull/COPYING.txt"
 )
 # Short canonical texts embedded verbatim (not present as standalone files
@@ -261,8 +257,11 @@ done
     echo "  for every release, enabling any recipient to rebuild and relink"
     echo "  (LGPLv3 §4(a); LGPLv2.1 §6's relinking purpose served by the"
     echo "  full-source rebuild path; see COMPLIANCE.md §W4)."
+    echo "- **oneTBB (Apache-2.0)**: compiled into the binary as the engine's"
+    echo "  thread scheduler, as upstream OrcaSlicer links it; its license text"
+    echo "  is bundled (Apache-2.0.txt)."
     echo "- **OrcaPad Bridge**: adapter and shim sources are OrcaPad-authored"
-    echo "  (AGPL); no upstream TBB, OpenSSL, or OCCT code is distributed."
+    echo "  (AGPL); no upstream OpenSSL or OCCT code is distributed."
     echo "- **Host headers** (boost 1.90, Eigen 3, CGAL 6, GMP, MPFR): the"
     echo "  engine compiles against system headers symlinked into the build;"
     echo "  their sources are vendored into the release source archive under"
