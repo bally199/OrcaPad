@@ -406,3 +406,20 @@ in ~/xtool-cheatsheet.md — link, don't duplicate.)
 - Slice-all output must be assembled in a temp and atomically renamed: a
   mid-run failure (typed error or cancel) otherwise leaves a truncated
   multi-plate G-code that Preview will load and the Device tab can send.
+- A PresetBundle copy that outlives its source needs its working presets
+  re-pointed: upstream's copy rebases `Preset::vendor` for the listed
+  presets only, so each collection's edited preset keeps pointing into the
+  SOURCE's vendor map. The Bridge adopts candidate copies and frees the
+  original, which left a dangling pointer that nothing read until
+  OrcaSlicer 2.5's excluded-printer check dereferenced it on every
+  compatibility update — one crash in roughly fifty test runs. Copy through
+  `orcapad_clone_bundle`, never `make_unique<PresetBundle>(*bundle)`.
+- Slice with `full_config(false)`, as desktop does. `full_config()` picks the
+  extruder-variant columns before the Print sees them and leaves
+  `filament_self_index` out of step with `filament_extruder_variant`, which
+  the 2.5 Print indexes per column (an out-of-bounds read with several
+  filaments).
+- A rare crash in the contract tests is a job for the sanitizers, not for
+  reruns: `ORCAPAD_HOST_SANITIZE=address ./Bridge/build-host-tests.sh` found
+  both of the above on the first run, deterministically. Run it (and
+  `thread`) after every engine bump.

@@ -301,6 +301,32 @@ static uint8_t orcapad_preset_origin(const Slic3r::Preset &preset) {
     return ORCA_PRESET_ORIGIN_USER;
 }
 
+/// A copy of `source` that may outlive it: the Bridge edits a candidate copy
+/// and adopts it, freeing the original.
+///
+/// PresetBundle's copy re-points Preset::vendor into the copy's own vendor
+/// map for the listed presets only (update_vendor_ptrs_after_copy). Each
+/// collection's edited working preset keeps pointing into the SOURCE's map,
+/// which dangles once the source is freed — and since OrcaSlicer 2.5 every
+/// compatibility update reads it (is_compatible_with_printer's
+/// excluded-printer check dereferences the vendor). It is re-pointed here,
+/// while the source is still alive to name the vendor. (The saved working
+/// preset has no accessor; the engine reads only its name and config.)
+static std::unique_ptr<Slic3r::PresetBundle> orcapad_clone_bundle(
+    const Slic3r::PresetBundle &source) {
+    auto copy = std::make_unique<Slic3r::PresetBundle>(source);
+    const std::initializer_list<Slic3r::PresetCollection *> collections = {
+        &copy->prints, &copy->sla_prints, &copy->filaments,
+        &copy->sla_materials, &copy->printers};
+    for (Slic3r::PresetCollection *collection : collections) {
+        Slic3r::Preset &edited = collection->get_edited_preset();
+        if (edited.vendor == nullptr) continue;
+        const auto vendor = copy->vendors.find(edited.vendor->id);
+        edited.vendor = vendor == copy->vendors.end() ? nullptr : &vendor->second;
+    }
+    return copy;
+}
+
 static bool orcapad_has_listed_preset(
     Slic3r::PresetCollection &collection, const char *name) {
     const Slic3r::Preset *preset = collection.find_preset(name, false, true);
@@ -503,8 +529,7 @@ orca_result orca_presets_select(orca_presets *presets, const char *machine_name,
             return orcapad_fail(ORCA_STATUS_NOT_FOUND, operation,
                                 "process preset was not found");
 
-        auto candidate =
-            std::make_unique<Slic3r::PresetBundle>(*presets->bundle);
+        auto candidate = orcapad_clone_bundle(*presets->bundle);
         candidate->printers.select_preset_by_name(machine, false);
         candidate->update_compatible(
             Slic3r::PresetSelectCompatibleType::Always);
@@ -556,8 +581,7 @@ orca_result orca_presets_select_machine(orca_presets *presets,
         // every printer, which update_compatible selects for it).
         const bool from_placeholder =
             presets->bundle->printers.get_selected_preset().is_default;
-        auto candidate =
-            std::make_unique<Slic3r::PresetBundle>(*presets->bundle);
+        auto candidate = orcapad_clone_bundle(*presets->bundle);
         candidate->printers.select_preset_by_name(machine, false);
         const Slic3r::Preset &printer = candidate->printers.get_selected_preset();
         if (printer.name != machine)
@@ -7757,7 +7781,11 @@ orca_result orca_plater_slice_to_gcode_with_presets(
                             "document contains no model object");
 
     return orcapad_guard(operation, [&]() -> orca_result {
-        Slic3r::DynamicPrintConfig config = presets->bundle->full_config();
+        // Desktop slices with full_config(false) (Plater::priv::
+        // update_background_process): the Print itself picks each option's
+        // extruder-variant column, and filament_self_index stays in step
+        // with filament_extruder_variant, which Print reads per column.
+        Slic3r::DynamicPrintConfig config = presets->bundle->full_config(false);
         if (!plater->plates[static_cast<size_t>(plater->current_plate)].config.empty())
             config.apply(
                 plater->plates[static_cast<size_t>(plater->current_plate)].config);
@@ -7855,8 +7883,10 @@ static orca_result orcapad_slice_plate(
         plater, operation, plate_index, plate_model);
     if (filtered.code != ORCA_STATUS_OK) return filtered;
 
+    // full_config(false): as desktop slices (see
+    // orca_plater_slice_to_gcode_with_presets).
     Slic3r::DynamicPrintConfig config = presets
-        ? presets->bundle->full_config()
+        ? presets->bundle->full_config(false)
         : Slic3r::DynamicPrintConfig::full_print_config();
     if (!presets) orcapad_config_overlays(config);
     // Desktop BackgroundSlicingProcess parity: plate settings override the
@@ -8776,7 +8806,7 @@ orca_result orca_project_open(orca_plater *plater, orca_presets *presets,
                                 "project has more plates than the ABI limit (36)");
 
         // 2) adopt presets + project settings into a candidate session
-        auto candidate = std::make_unique<Slic3r::PresetBundle>(*presets->bundle);
+        auto candidate = orcapad_clone_bundle(*presets->bundle);
         if (!scratch.presets.empty())
             candidate->load_project_embedded_presets(
                 scratch.presets, Slic3r::ForwardCompatibilitySubstitutionRule::Enable);
