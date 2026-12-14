@@ -7883,8 +7883,8 @@ static orca_result orcapad_slice_plate(
         plater, operation, plate_index, plate_model);
     if (filtered.code != ORCA_STATUS_OK) return filtered;
 
-    // full_config(false): as desktop slices (see
-    // orca_plater_slice_to_gcode_with_presets).
+    // full_config(false): as desktop slices (the Print picks the
+    // extruder-variant columns itself).
     Slic3r::DynamicPrintConfig config = presets
         ? presets->bundle->full_config(false)
         : Slic3r::DynamicPrintConfig::full_print_config();
