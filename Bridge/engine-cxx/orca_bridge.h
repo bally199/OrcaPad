@@ -7,7 +7,7 @@ extern "C" {
 #endif
 
 /// Version of the C ABI contract in this header. Callers verify it at runtime.
-#define ORCA_BRIDGE_ABI_VERSION ((uint32_t)43)
+#define ORCA_BRIDGE_ABI_VERSION ((uint32_t)44)
 
 typedef int32_t orca_status_code;
 #define ORCA_STATUS_OK                     ((orca_status_code)0)
@@ -1012,6 +1012,64 @@ void orca_scene_snapshot_dispose(orca_scene_snapshot *snapshot);
 typedef struct orca_presets orca_presets;
 orca_result orca_presets_new(const char *data_dir_path, orca_presets **out);
 void orca_presets_free(orca_presets *presets);
+
+/// Orca Cloud account folder (desktop appconfig "preset_folder"; ABI v44).
+/// Desktop keeps each signed-in account's user presets in
+/// <data_dir>/user/<account id> and the signed-out ones in
+/// <data_dir>/user/default, and shows one folder at a time.
+/// `orca_presets_new_for_account` is `orca_presets_new` reading the user
+/// presets of `account_id` ("" or NULL = the default folder), so a launch
+/// while signed in loads the profile tree once.
+/// `orca_presets_set_account` switches a live session (sign-in, sign-out):
+/// the bundle is reloaded for the other folder as a launch would load it, so
+/// selections return to the engine defaults and unsaved edits are dropped —
+/// re-select afterwards. A no-op when the account is already active.
+/// An account id is one folder name of letters, digits, '-' and '_';
+/// anything else is INVALID_ARGUMENT. Physical printers stay the device's
+/// own (user/default/physical_machine) whichever account is active.
+orca_result orca_presets_new_for_account(const char *data_dir_path,
+                                         const char *account_id,
+                                         orca_presets **out);
+orca_result orca_presets_set_account(orca_presets *presets,
+                                     const char *account_id);
+/// The active account id as a caller-owned string; empty = default folder.
+orca_result orca_presets_account(orca_presets *presets,
+                                 orca_owned_string *out_account_id);
+
+/// Orca Cloud profile sync, download side (ABI v44). `pull_json` is the body
+/// of GET /api/v1/sync/pull WITHOUT a cursor — the account's complete profile
+/// set: { "next_cursor", "upserts": [{ "id", "name", "updated_time",
+/// "content": {setting: serialized value} }], "deletes": [...] }. It is
+/// applied as desktop applies it (OrcaCloudServiceAgent::get_user_presets ->
+/// PresetBundle::load_user_presets -> save_user_presets, with
+/// GUI_App::reload_settings' protection of unsaved edits): profiles newer
+/// than the device's copy are loaded and written to the account folder; a
+/// device copy that is newer is kept and marked for upload; and a preset
+/// that was synced before but is no longer in the set is removed from the
+/// device, because it was deleted in the cloud — unless it is waiting to be
+/// uploaded. Presets made on the device and never synced are not touched. Requires an account (orca_presets_set_account), else
+/// INVALID_CONFIGURATION. A body that is not a pull response (no "upserts"
+/// list) is INVALID_ARGUMENT and changes nothing — never pass an error body
+/// or a partial answer. The outcome is a caller-owned JSON object:
+/// { "received": n, "added": [{name,type}], "updated": [{name,type}],
+///   "unchanged": n, "kept_local": [{name,type}], "removed": [{name,type}],
+///   "skipped": [{name,type,reason}], "errors": "engine text or empty",
+///   "next_cursor": n } — type is "print", "filament" or "printer";
+/// `skipped` are profiles the engine passed over, with why (most often a
+/// parent preset this device does not have). Re-read the listings and the
+/// selection afterwards.
+orca_result orca_presets_apply_cloud_pull(orca_presets *presets,
+                                          const char *pull_json,
+                                          orca_owned_string *out_json);
+/// What desktop uploads for the user preset `name` of `kind` (ABI v44;
+/// GUI_App::sync_preset + OrcaCloudServiceAgent::put_setting): a caller-owned
+/// JSON object { "name", "type", "version", ["base_id"], and each setting
+/// that differs from the parent as its serialized value } — the `content`
+/// of a sync push, and the shape a pull returns. NOT_FOUND when no user
+/// preset has that name.
+orca_result orca_presets_cloud_payload(orca_presets *presets, int32_t kind,
+                                       const char *name,
+                                       orca_owned_string *out_json);
 
 /// kind: 0 = machine (printer), 1 = filament, 2 = process (print).
 /// Listed presets of a kind: every non-default preset (system, user,

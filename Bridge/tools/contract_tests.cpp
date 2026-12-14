@@ -276,7 +276,7 @@ static void test_md5_shim() {
 
 static void test_abi_version() {
     CHECK_EQ(orca_bridge_abi_version(), ORCA_BRIDGE_ABI_VERSION);
-    CHECK_EQ(ORCA_BRIDGE_ABI_VERSION, 43);
+    CHECK_EQ(ORCA_BRIDGE_ABI_VERSION, 44);
 }
 
 struct ProgressRecord {
@@ -4830,6 +4830,268 @@ static void test_legacy_filament_migration(const std::string &data_dir) {
     orca_presets_free(presets);
 }
 
+// Orca Cloud profile sync, download side (ABI v44): the account folder, the
+// upload payload, and a pull applied as desktop applies it. The pull bodies
+// are built from the engine's own upload payloads, so a profile goes out and
+// comes back through the same code desktop uses on both ends.
+static std::string cloud_pull(const std::vector<std::string> &profiles) {
+    std::string body = "{\"next_cursor\":4102444800,\"upserts\":[";
+    for (size_t i = 0; i < profiles.size(); ++i) {
+        if (i) body += ",";
+        body += profiles[i];
+    }
+    return body + "],\"deletes\":[]}";
+}
+
+static std::string cloud_profile(const std::string &id, const std::string &name,
+                                 long long updated_time,
+                                 const std::string &content) {
+    return "{\"id\":\"" + id + "\",\"name\":\"" + name +
+           "\",\"updated_time\":" + std::to_string(updated_time) +
+           ",\"created_time\":1,\"content\":" + content + "}";
+}
+
+static void test_cloud_sync(const std::string &data_dir) {
+    const char *account = "orcapad-test-account";
+    const std::string account_dir = data_dir + "/user/" + account;
+    const char *machine = "Bambu Lab X1 Carbon 0.4 nozzle";
+    const char *system_filament = "Bambu PLA Basic @BBL X1C";
+    const char *system_process = "0.20mm Standard @BBL X1C";
+    const std::string filament_id = "0f0f0f0f-aaaa-4bbb-8ccc-000000000001";
+    const std::string process_id = "0f0f0f0f-aaaa-4bbb-8ccc-000000000002";
+
+    orca_presets *presets = nullptr;
+    GUARD(g0, orca_presets_new(data_dir.c_str(), &presets));
+    expect_ok(g0, "presets_new");
+    orca_owned_string owned;
+
+    // argument contract
+    GUARD(n0, orca_presets_set_account(nullptr, account));
+    expect_code(n0, ORCA_STATUS_INVALID_HANDLE, "set account null handle");
+    for (const char *bad : {"../escape", "a/b", "default", "_local", "has space", "."}) {
+        GUARD(nb, orca_presets_set_account(presets, bad));
+        expect_code(nb, ORCA_STATUS_INVALID_ARGUMENT, "set account rejects a bad id");
+    }
+    orca_presets *rejected = nullptr;
+    GUARD(n1, orca_presets_new_for_account(data_dir.c_str(), "../escape", &rejected));
+    expect_code(n1, ORCA_STATUS_INVALID_ARGUMENT, "new for account rejects a bad id");
+    CHECK(rejected == nullptr);
+    GUARD(n2, orca_presets_apply_cloud_pull(nullptr, "{}", &owned));
+    expect_code(n2, ORCA_STATUS_INVALID_HANDLE, "apply pull null handle");
+    GUARD(n3, orca_presets_apply_cloud_pull(presets, "{\"upserts\":[]}", nullptr));
+    expect_code(n3, ORCA_STATUS_INVALID_ARGUMENT, "apply pull null output");
+    GUARD(n4, orca_presets_apply_cloud_pull(presets, "{\"upserts\":[]}", &owned));
+    expect_code(n4, ORCA_STATUS_INVALID_CONFIGURATION, "apply pull without an account");
+    GUARD(n5, orca_presets_cloud_payload(presets, 1, system_filament, &owned));
+    expect_code(n5, ORCA_STATUS_NOT_FOUND, "payload of a system preset");
+    GUARD(n6, orca_presets_account(presets, &owned));
+    expect_ok(n6, "account (default)");
+    CHECK(owned_json(owned).empty());
+
+    // Two user presets in the default folder; their upload payloads are the
+    // "cloud" copies.
+    GUARD(s0, orca_presets_select(presets, machine, system_filament, system_process));
+    expect_ok(s0, "select X1C");
+    GUARD(s1, orca_presets_set_value(presets, 1, "filament_flow_ratio", "0.93"));
+    expect_ok(s1, "override flow");
+    GUARD(s2, orca_presets_save_user(presets, 1, "OrcaPad Cloud PLA", 0));
+    expect_ok(s2, "save user filament");
+    GUARD(s3, orca_presets_set_value(presets, 2, "layer_height", "0.16"));
+    expect_ok(s3, "override layer height");
+    GUARD(s4, orca_presets_save_user(presets, 2, "OrcaPad Cloud Process", 0));
+    expect_ok(s4, "save user process");
+    GUARD(p0, orca_presets_cloud_payload(presets, 1, "OrcaPad Cloud PLA", &owned));
+    expect_ok(p0, "filament payload");
+    const std::string filament_payload = owned_json(owned);
+    GUARD(p1, orca_presets_cloud_payload(presets, 2, "OrcaPad Cloud Process", &owned));
+    expect_ok(p1, "process payload");
+    const std::string process_payload = owned_json(owned);
+    CHECK(filament_payload.find("\"name\":\"OrcaPad Cloud PLA\"") != std::string::npos);
+    CHECK(filament_payload.find("\"type\":\"filament\"") != std::string::npos);
+    CHECK(filament_payload.find("\"inherits\":\"Bambu PLA Basic @BBL X1C\"") != std::string::npos);
+    CHECK(filament_payload.find("\"filament_flow_ratio\":\"0.93\"") != std::string::npos);
+    CHECK(filament_payload.find("\"version\":\"") != std::string::npos);
+    CHECK(filament_payload.find("updated_time") == std::string::npos);
+    CHECK(process_payload.find("\"type\":\"print\"") != std::string::npos);
+    CHECK(process_payload.find("\"layer_height\":\"0.16\"") != std::string::npos);
+
+    // Signing in shows the account's folder, not the default one.
+    GUARD(a0, orca_presets_set_account(presets, account));
+    expect_ok(a0, "set account");
+    GUARD(a1, orca_presets_account(presets, &owned));
+    expect_ok(a1, "account");
+    CHECK(owned_json(owned) == account);
+    CHECK(!listed_with_origin(presets, 1, "OrcaPad Cloud PLA", ORCA_PRESET_ORIGIN_USER));
+    CHECK(!listed_with_origin(presets, 2, "OrcaPad Cloud Process", ORCA_PRESET_ORIGIN_USER));
+    GUARD(a2, orca_presets_set_account(presets, account));
+    expect_ok(a2, "set account again (no-op)");
+
+    // A body that is not a pull response changes nothing.
+    for (const char *bad : {"not json", "[]", "{\"error\":\"unauthorized\"}",
+                            "{\"upserts\":{}}", "{\"upserts\":[42]}"}) {
+        GUARD(b, orca_presets_apply_cloud_pull(presets, bad, &owned));
+        expect_code(b, ORCA_STATUS_INVALID_ARGUMENT, "apply pull rejects a non-pull body");
+    }
+
+    // First pull: two good profiles, one whose parent this device lacks, one
+    // with no type.
+    const std::string orphan =
+        "{\"name\":\"OrcaPad Orphan\",\"type\":\"filament\",\"version\":\"2.5.3.0\","
+        "\"inherits\":\"No Such Parent @Nowhere\",\"filament_flow_ratio\":\"0.9\"}";
+    const std::string untyped =
+        "{\"name\":\"OrcaPad Untyped\",\"version\":\"2.5.3.0\"}";
+    const std::string first = cloud_pull({
+        cloud_profile(filament_id, "OrcaPad Cloud PLA", 4102444800LL, filament_payload),
+        cloud_profile(process_id, "OrcaPad Cloud Process", 4102444800LL, process_payload),
+        cloud_profile("0f0f0f0f-aaaa-4bbb-8ccc-000000000003", "OrcaPad Orphan",
+                      4102444800LL, orphan),
+        cloud_profile("0f0f0f0f-aaaa-4bbb-8ccc-000000000004", "OrcaPad Untyped",
+                      4102444800LL, untyped)});
+    GUARD(u0, orca_presets_apply_cloud_pull(presets, first.c_str(), &owned));
+    expect_ok(u0, "apply first pull");
+    {
+        const std::string report = owned_json(owned);
+        CHECK(report.find("\"received\":4") != std::string::npos);
+        CHECK(report.find("\"added\":[{\"name\":\"OrcaPad Cloud PLA\",\"type\":\"filament\"},"
+                          "{\"name\":\"OrcaPad Cloud Process\",\"type\":\"print\"}]") !=
+              std::string::npos);
+        CHECK(report.find("\"updated\":[]") != std::string::npos);
+        CHECK(report.find("\"removed\":[]") != std::string::npos);
+        CHECK(report.find("\"unchanged\":0") != std::string::npos);
+        CHECK(report.find("its parent preset \\\"No Such Parent @Nowhere\\\" is not available") !=
+              std::string::npos);
+        CHECK(report.find("it has no preset type") != std::string::npos);
+        CHECK(report.find("\"next_cursor\":4102444800") != std::string::npos);
+        if (report.find("\"received\":4") == std::string::npos)
+            fprintf(stderr, "first pull report: %s\n", report.c_str());
+    }
+    CHECK(listed_with_origin(presets, 1, "OrcaPad Cloud PLA", ORCA_PRESET_ORIGIN_USER));
+    CHECK(listed_with_origin(presets, 2, "OrcaPad Cloud Process", ORCA_PRESET_ORIGIN_USER));
+    CHECK(!listed_with_origin(presets, 1, "OrcaPad Orphan", ORCA_PRESET_ORIGIN_USER));
+    // written to the account's folder, with the cloud identity beside it
+    const std::string filament_file = account_dir + "/filament/OrcaPad Cloud PLA.json";
+    const std::string filament_info = account_dir + "/filament/OrcaPad Cloud PLA.info";
+    CHECK(read_text_file(filament_file).find("filament_flow_ratio") != std::string::npos);
+    CHECK(read_text_file(filament_info).find(filament_id) != std::string::npos);
+    CHECK(read_text_file(filament_info).find(account) != std::string::npos);
+    // and it is the preset that went up: same parent, same override
+    GUARD(u1, orca_presets_select(presets, machine, "OrcaPad Cloud PLA",
+                                  "OrcaPad Cloud Process"));
+    expect_ok(u1, "select pulled presets");
+    CHECK(config_dump(presets, 1, 0).find("\"filament_flow_ratio\":\"0.93") != std::string::npos);
+    CHECK(config_dump(presets, 2, 0).find("\"layer_height\":\"0.16\"") != std::string::npos);
+
+    // The same pull again changes nothing.
+    GUARD(u2, orca_presets_apply_cloud_pull(presets, first.c_str(), &owned));
+    expect_ok(u2, "apply the same pull");
+    {
+        const std::string report = owned_json(owned);
+        CHECK(report.find("\"added\":[]") != std::string::npos);
+        CHECK(report.find("\"unchanged\":2") != std::string::npos);
+    }
+
+    // A newer cloud copy replaces the device's; an unsaved edit of another
+    // preset survives the sync.
+    GUARD(e0, orca_presets_set_value(presets, 2, "layer_height", "0.12"));
+    expect_ok(e0, "unsaved process edit");
+    std::string newer_payload = filament_payload;
+    const std::string was = "\"filament_flow_ratio\":\"0.93\"";
+    const size_t at = newer_payload.find(was);
+    CHECK(at != std::string::npos);
+    if (at != std::string::npos)
+        newer_payload.replace(at, was.size(), "\"filament_flow_ratio\":\"0.91\"");
+    const std::string second = cloud_pull({
+        cloud_profile(filament_id, "OrcaPad Cloud PLA", 4102444900LL, newer_payload),
+        cloud_profile(process_id, "OrcaPad Cloud Process", 4102444800LL, process_payload)});
+    GUARD(u3, orca_presets_apply_cloud_pull(presets, second.c_str(), &owned));
+    expect_ok(u3, "apply newer pull");
+    {
+        const std::string report = owned_json(owned);
+        CHECK(report.find("\"updated\":[{\"name\":\"OrcaPad Cloud PLA\",\"type\":\"filament\"}]") !=
+              std::string::npos);
+        CHECK(report.find("\"unchanged\":1") != std::string::npos);
+    }
+    CHECK(config_dump(presets, 1, 0).find("\"filament_flow_ratio\":\"0.91") != std::string::npos);
+    CHECK(config_dump(presets, 2, 1).find("\"layer_height\":\"0.12\"") != std::string::npos);
+    CHECK(read_text_file(filament_file).find("0.91") != std::string::npos);
+
+    // An older cloud copy does not replace a newer device copy.
+    GUARD(u4, orca_presets_apply_cloud_pull(presets, first.c_str(), &owned));
+    expect_ok(u4, "apply older pull");
+    {
+        const std::string report = owned_json(owned);
+        CHECK(report.find("\"kept_local\":[{\"name\":\"OrcaPad Cloud PLA\",\"type\":\"filament\"}]") !=
+              std::string::npos);
+        CHECK(report.find("\"skipped\":[{") != std::string::npos); // the orphan and the untyped one
+    }
+    CHECK(config_dump(presets, 1, 0).find("\"filament_flow_ratio\":\"0.91") != std::string::npos);
+
+    // A device copy that is newer than the cloud's waits to be uploaded, so
+    // it stays even when the cloud no longer lists it. A preset made on the
+    // device and never synced is left alone. One that was synced, is
+    // unchanged here and is gone from the cloud is removed from the device.
+    GUARD(l0, orca_presets_reset_kind(presets, 2));
+    expect_ok(l0, "drop the unsaved edit");
+    GUARD(l1, orca_presets_select(presets, machine, system_filament, system_process));
+    expect_ok(l1, "select system presets");
+    GUARD(l2, orca_presets_set_value(presets, 1, "filament_flow_ratio", "0.97"));
+    expect_ok(l2, "override flow (local)");
+    GUARD(l3, orca_presets_save_user(presets, 1, "OrcaPad Local Only", 0));
+    expect_ok(l3, "save a local-only filament");
+    GUARD(l4, orca_presets_select(presets, machine, system_filament, system_process));
+    expect_ok(l4, "select system presets again");
+    const std::string process_file = account_dir + "/process/OrcaPad Cloud Process.json";
+    CHECK(!read_text_file(process_file).empty());
+    GUARD(u5, orca_presets_apply_cloud_pull(presets, cloud_pull({}).c_str(), &owned));
+    expect_ok(u5, "apply an empty pull");
+    {
+        const std::string report = owned_json(owned);
+        CHECK(report.find("\"received\":0") != std::string::npos);
+        CHECK(report.find("\"removed\":[{\"name\":\"OrcaPad Cloud Process\",\"type\":\"print\"}]") !=
+              std::string::npos);
+    }
+    CHECK(!listed_with_origin(presets, 2, "OrcaPad Cloud Process", ORCA_PRESET_ORIGIN_USER));
+    CHECK(listed_with_origin(presets, 1, "OrcaPad Cloud PLA", ORCA_PRESET_ORIGIN_USER));
+    CHECK(listed_with_origin(presets, 1, "OrcaPad Local Only", ORCA_PRESET_ORIGIN_USER));
+    CHECK(read_text_file(process_file).empty());
+    CHECK(!read_text_file(filament_file).empty());
+
+    // A fresh session for the account finds what the pulls left; a
+    // signed-out one finds the default folder's presets instead.
+    orca_presets *fresh = nullptr;
+    GUARD(f0, orca_presets_new_for_account(data_dir.c_str(), account, &fresh));
+    expect_ok(f0, "presets_new for the account");
+    CHECK(listed_with_origin(fresh, 1, "OrcaPad Cloud PLA", ORCA_PRESET_ORIGIN_USER));
+    CHECK(listed_with_origin(fresh, 1, "OrcaPad Local Only", ORCA_PRESET_ORIGIN_USER));
+    CHECK(!listed_with_origin(fresh, 2, "OrcaPad Cloud Process", ORCA_PRESET_ORIGIN_USER));
+    GUARD(f1, orca_presets_select(fresh, machine, "OrcaPad Cloud PLA", system_process));
+    expect_ok(f1, "select the pulled filament in a fresh session");
+    CHECK(config_dump(fresh, 1, 0).find("\"filament_flow_ratio\":\"0.91") != std::string::npos);
+    orca_presets_free(fresh);
+
+    // Clean up the account folder, then sign out: the default folder is back.
+    GUARD(d0, orca_presets_delete_user(presets, 1, "OrcaPad Cloud PLA"));
+    expect_ok(d0, "delete the pulled filament");
+    GUARD(d1, orca_presets_delete_user(presets, 1, "OrcaPad Local Only"));
+    expect_ok(d1, "delete the local-only filament");
+    GUARD(o0, orca_presets_set_account(presets, ""));
+    expect_ok(o0, "sign out");
+    GUARD(o1, orca_presets_account(presets, &owned));
+    expect_ok(o1, "account after sign-out");
+    CHECK(owned_json(owned).empty());
+    CHECK(listed_with_origin(presets, 1, "OrcaPad Cloud PLA", ORCA_PRESET_ORIGIN_USER));
+    CHECK(listed_with_origin(presets, 2, "OrcaPad Cloud Process", ORCA_PRESET_ORIGIN_USER));
+    CHECK(!listed_with_origin(presets, 1, "OrcaPad Local Only", ORCA_PRESET_ORIGIN_USER));
+    GUARD(o2, orca_presets_select(presets, machine, "OrcaPad Cloud PLA", system_process));
+    expect_ok(o2, "select the default folder's filament");
+    CHECK(config_dump(presets, 1, 0).find("\"filament_flow_ratio\":\"0.93") != std::string::npos);
+    GUARD(o3, orca_presets_delete_user(presets, 1, "OrcaPad Cloud PLA"));
+    expect_ok(o3, "delete default filament");
+    GUARD(o4, orca_presets_delete_user(presets, 2, "OrcaPad Cloud Process"));
+    expect_ok(o4, "delete default process");
+    orca_presets_free(presets);
+}
+
 // Physical printers: engine-backed storage, persisted to the data dir,
 // reloaded by fresh sessions.
 static void test_physical_printers(const std::string &data_dir) {
@@ -5466,6 +5728,7 @@ int main() {
     test_project_roundtrip(dir, data_dir);
     test_user_presets(data_dir);
     test_legacy_filament_migration(data_dir);
+    test_cloud_sync(data_dir);
     test_physical_printers(data_dir);
     test_arrange_orient(dir, data_dir);
     test_gcode_toolpath(dir);

@@ -263,6 +263,9 @@ bool install_vendor_bundles_from_resources(const std::vector<std::string> &bundl
 struct orca_presets {
     Slic3r::AppConfig app_config;
     std::unique_ptr<Slic3r::PresetBundle> bundle;
+    /// The data directory this session was created with (account switches
+    /// reload from it).
+    std::string data_dir;
 
     orca_presets() : bundle(std::make_unique<Slic3r::PresetBundle>()) {}
 
@@ -398,7 +401,65 @@ static void orcapad_apply_default_bed_type(Slic3r::PresetBundle &bundle) {
     orcapad_apply_bed_type(bundle, static_cast<Slic3r::BedType>(state.machine_default));
 }
 
-orca_result orca_presets_new(const char *data_dir_path, orca_presets **out) {
+// Orca Cloud account ids name a folder under <data_dir>/user (desktop
+// "preset_folder"): one path component, never the default folder or the
+// engine's own "_local"/"_subscribed" folder names.
+static bool orcapad_valid_account_id(const std::string &id) {
+    if (id.empty() || id.size() > 128 || id == DEFAULT_USER_FOLDER_NAME)
+        return false;
+    if (id.front() == '_' || id.front() == '-') return false;
+    for (const char c : id) {
+        const bool allowed = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                             (c >= '0' && c <= '9') || c == '-' || c == '_';
+        if (!allowed) return false;
+    }
+    return true;
+}
+
+// Loads system presets plus the user presets of `account` ("" = the default
+// folder) into a fresh bundle, exactly as a launch does. Replacing the
+// bundle, not editing it in place, is what makes an account switch correct
+// by construction: nothing of the previous folder can stay behind.
+static std::unique_ptr<Slic3r::PresetBundle> orcapad_load_bundle(
+    Slic3r::AppConfig &app_config, const char *data_dir_path,
+    const std::string &account) {
+    app_config.set("preset_folder", account);
+    auto bundle = std::make_unique<Slic3r::PresetBundle>();
+    auto substitutions = bundle->load_presets(
+        app_config,
+        Slic3r::ForwardCompatibilitySubstitutionRule::EnableSilent,
+        Slic3r::PresetBundle::PresetPreferences());
+    (void)substitutions;
+    // OrcaPad = desktop "show all presets": vendor machines without
+    // declared nozzle variants stay invisible after a headless load.
+    for (auto &preset : bundle->printers)
+        if (preset.is_system) preset.is_visible = true;
+    bundle->update_compatible(Slic3r::PresetSelectCompatibleType::Always);
+    // With no machine chosen yet the process stays the default one:
+    // OrcaSlicer 2.5 ships process profiles without a compatible_printers
+    // list, which update_compatible would otherwise select for the
+    // "Default Printer" placeholder. orca_presets_select_machine adopts
+    // the chosen machine's declared default.
+    if (bundle->printers.get_selected_preset().is_default &&
+        !bundle->prints.get_selected_preset().is_default)
+        bundle->prints.select_preset(0); // the first default preset
+    orcapad_apply_default_bed_type(*bundle);
+    // Desktop keeps physical printers in the preset bundle; this fork's
+    // GUI loads them from its own dir. OrcaPad's convention (documented):
+    // <data_dir>/user/default/physical_machine — loaded here, whichever
+    // account is active (they are this device's printers, not the
+    // account's presets).
+    Slic3r::PresetsConfigSubstitutions physical_substitutions;
+    bundle->physical_printers.load_printers(
+        data_dir_path, "user/default/physical_machine",
+        physical_substitutions,
+        Slic3r::ForwardCompatibilitySubstitutionRule::Enable);
+    return bundle;
+}
+
+orca_result orca_presets_new_for_account(const char *data_dir_path,
+                                         const char *account_id,
+                                         orca_presets **out) {
     constexpr const char *operation = "orca_presets_new";
     if (out) *out = nullptr;
     if (!out)
@@ -407,41 +468,71 @@ orca_result orca_presets_new(const char *data_dir_path, orca_presets **out) {
     if (!data_dir_path || !data_dir_path[0])
         return orcapad_fail(ORCA_STATUS_INVALID_ARGUMENT, operation,
                             "data directory is empty");
+    const std::string account = account_id ? account_id : "";
+    if (!account.empty() && !orcapad_valid_account_id(account))
+        return orcapad_fail(ORCA_STATUS_INVALID_ARGUMENT, operation,
+                            "account id is not a valid folder name");
 
     return orcapad_guard(operation, [&]() -> orca_result {
         if (!Slic3r::orcapad_initialize_data_dir(data_dir_path))
             return orcapad_fail(ORCA_STATUS_INVALID_CONFIGURATION, operation,
                                 "data directory differs from the initialized runtime");
         auto presets = std::make_unique<orca_presets>();
-        auto substitutions = presets->bundle->load_presets(
-            presets->app_config,
-            Slic3r::ForwardCompatibilitySubstitutionRule::EnableSilent,
-            Slic3r::PresetBundle::PresetPreferences());
-        (void)substitutions;
-        // OrcaPad = desktop "show all presets": vendor machines without
-        // declared nozzle variants stay invisible after a headless load.
-        for (auto &preset : presets->bundle->printers)
-            if (preset.is_system) preset.is_visible = true;
-        presets->bundle->update_compatible(
-            Slic3r::PresetSelectCompatibleType::Always);
-        // With no machine chosen yet the process stays the default one:
-        // OrcaSlicer 2.5 ships process profiles without a compatible_printers
-        // list, which update_compatible would otherwise select for the
-        // "Default Printer" placeholder. orca_presets_select_machine adopts
-        // the chosen machine's declared default.
-        if (presets->bundle->printers.get_selected_preset().is_default &&
-            !presets->bundle->prints.get_selected_preset().is_default)
-            presets->bundle->prints.select_preset(0); // the first default preset
-        orcapad_apply_default_bed_type(*presets->bundle);
-        // Desktop keeps physical printers in the preset bundle; this fork's
-        // GUI loads them from its own dir. OrcaPad's convention (documented):
-        // <data_dir>/user/default/physical_machine — loaded here.
-        Slic3r::PresetsConfigSubstitutions physical_substitutions;
-        presets->bundle->physical_printers.load_printers(
-            data_dir_path, "user/default/physical_machine",
-            physical_substitutions,
-            Slic3r::ForwardCompatibilitySubstitutionRule::Enable);
+        presets->data_dir = data_dir_path;
+        presets->bundle =
+            orcapad_load_bundle(presets->app_config, data_dir_path, account);
         *out = presets.release();
+        return orcapad_ok();
+    });
+}
+
+orca_result orca_presets_new(const char *data_dir_path, orca_presets **out) {
+    return orca_presets_new_for_account(data_dir_path, "", out);
+}
+
+orca_result orca_presets_set_account(orca_presets *presets,
+                                     const char *account_id) {
+    constexpr const char *operation = "orca_presets_set_account";
+    if (!presets)
+        return orcapad_fail(ORCA_STATUS_INVALID_HANDLE, operation,
+                            "presets handle is null");
+    const std::string account = account_id ? account_id : "";
+    if (!account.empty() && !orcapad_valid_account_id(account))
+        return orcapad_fail(ORCA_STATUS_INVALID_ARGUMENT, operation,
+                            "account id is not a valid folder name");
+
+    return orcapad_guard(operation, [&]() -> orca_result {
+        if (presets->app_config.get("preset_folder") == account)
+            return orcapad_ok();
+        const std::string previous = presets->app_config.get("preset_folder");
+        try {
+            // The new bundle is complete before the old one goes.
+            auto bundle = orcapad_load_bundle(presets->app_config,
+                                              presets->data_dir.c_str(), account);
+            presets->bundle = std::move(bundle);
+        } catch (...) {
+            presets->app_config.set("preset_folder", previous);
+            throw;
+        }
+        return orcapad_ok();
+    });
+}
+
+orca_result orca_presets_account(orca_presets *presets,
+                                 orca_owned_string *out_account_id) {
+    constexpr const char *operation = "orca_presets_account";
+    if (out_account_id) *out_account_id = orcapad_empty_string();
+    if (!presets)
+        return orcapad_fail(ORCA_STATUS_INVALID_HANDLE, operation,
+                            "presets handle is null");
+    if (!out_account_id)
+        return orcapad_fail(ORCA_STATUS_INVALID_ARGUMENT, operation,
+                            "output pointer is null");
+    return orcapad_guard(operation, [&]() -> orca_result {
+        const std::string account = presets->app_config.get("preset_folder");
+        if (!orcapad_copy_string(account.c_str(), out_account_id))
+            return orcapad_fail(ORCA_STATUS_OUT_OF_MEMORY, operation,
+                                "could not allocate the account id");
         return orcapad_ok();
     });
 }
@@ -1016,6 +1107,309 @@ orca_result orca_presets_migrate_legacy_filaments(orca_presets *presets,
         if (!orcapad_copy_string(serialized.c_str(), out_json))
             return orcapad_fail(ORCA_STATUS_OUT_OF_MEMORY, operation,
                                 "could not allocate the migration result");
+        return orcapad_ok();
+    });
+}
+
+// --- Orca Cloud profile sync (desktop OrcaCloudServiceAgent + GUI_App) -----
+
+static Slic3r::PresetCollection *orcapad_collection_for_iot_type(
+    Slic3r::PresetBundle &bundle, const std::string &type) {
+    if (type == PRESET_IOT_PRINT_TYPE) return &bundle.prints;
+    if (type == PRESET_IOT_FILAMENT_TYPE) return &bundle.filaments;
+    if (type == PRESET_IOT_PRINTER_TYPE) return &bundle.printers;
+    return nullptr;
+}
+
+// A JSON number, or a string holding one (the service's timestamps).
+static long long orcapad_json_integer(const nlohmann::json &object,
+                                      const char *key) {
+    const auto it = object.find(key);
+    if (it == object.end()) return 0;
+    if (it->is_number_integer() || it->is_number_unsigned())
+        return it->get<long long>();
+    if (it->is_number_float()) return static_cast<long long>(it->get<double>());
+    if (it->is_string()) return std::atoll(it->get<std::string>().c_str());
+    return 0;
+}
+
+static std::string orcapad_json_string(const nlohmann::json &object,
+                                       const char *key) {
+    const auto it = object.find(key);
+    return it != object.end() && it->is_string() ? it->get<std::string>()
+                                                 : std::string();
+}
+
+orca_result orca_presets_cloud_payload(orca_presets *presets, int32_t kind,
+                                       const char *name,
+                                       orca_owned_string *out_json) {
+    constexpr const char *operation = "orca_presets_cloud_payload";
+    if (out_json) *out_json = orcapad_empty_string();
+    if (!presets)
+        return orcapad_fail(ORCA_STATUS_INVALID_HANDLE, operation,
+                            "presets handle is null");
+    if (!out_json)
+        return orcapad_fail(ORCA_STATUS_INVALID_ARGUMENT, operation,
+                            "output pointer is null");
+    if (!orcapad_valid_preset_kind(kind))
+        return orcapad_fail(ORCA_STATUS_INVALID_ARGUMENT, operation,
+                            "preset kind is invalid");
+    if (!name || !name[0])
+        return orcapad_fail(ORCA_STATUS_INVALID_ARGUMENT, operation,
+                            "preset name is empty");
+
+    return orcapad_guard(operation, [&]() -> orca_result {
+        // The saved preset: unsaved edits of a selected preset are not uploaded.
+        Slic3r::Preset *preset =
+            presets->collection(kind).find_preset(name, false, true);
+        if (!preset || preset->name != name || !preset->is_user())
+            return orcapad_fail(ORCA_STATUS_NOT_FOUND, operation,
+                                "no user preset has that name");
+        // GUI_App::sync_preset: the differences from the parent, as the
+        // engine serializes them.
+        std::map<std::string, std::string> values;
+        if (presets->bundle->get_differed_values_to_update(*preset, values) != 0)
+            return orcapad_fail(ORCA_STATUS_INVALID_CONFIGURATION, operation,
+                                "the engine could not derive the preset's upload values");
+        // OrcaCloudServiceAgent::put_setting: content carries the name and
+        // every value but updated_time, which travels beside it.
+        nlohmann::json content = nlohmann::json::object();
+        content[BBL_JSON_KEY_NAME] = preset->name;
+        for (const auto &pair : values) {
+            if (pair.first == ORCA_JSON_KEY_UPDATE_TIME) continue;
+            content[pair.first] = pair.second;
+        }
+        const std::string serialized = content.dump();
+        if (!orcapad_copy_string(serialized.c_str(), out_json))
+            return orcapad_fail(ORCA_STATUS_OUT_OF_MEMORY, operation,
+                                "could not allocate the upload content");
+        return orcapad_ok();
+    });
+}
+
+orca_result orca_presets_apply_cloud_pull(orca_presets *presets,
+                                          const char *pull_json,
+                                          orca_owned_string *out_json) {
+    constexpr const char *operation = "orca_presets_apply_cloud_pull";
+    if (out_json) *out_json = orcapad_empty_string();
+    if (!presets)
+        return orcapad_fail(ORCA_STATUS_INVALID_HANDLE, operation,
+                            "presets handle is null");
+    if (!out_json)
+        return orcapad_fail(ORCA_STATUS_INVALID_ARGUMENT, operation,
+                            "output pointer is null");
+    if (!pull_json || !pull_json[0])
+        return orcapad_fail(ORCA_STATUS_INVALID_ARGUMENT, operation,
+                            "pull response is empty");
+
+    return orcapad_guard(operation, [&]() -> orca_result {
+        Slic3r::PresetBundle &bundle = *presets->bundle;
+        const std::string account = presets->app_config.get("preset_folder");
+        if (account.empty())
+            return orcapad_fail(ORCA_STATUS_INVALID_CONFIGURATION, operation,
+                                "no account is set for this preset session");
+
+        // The answer must be a pull response before anything is touched: the
+        // engine removes synced presets that are missing from the set it is
+        // given, so an error body or a truncated answer must never reach it.
+        const nlohmann::json root =
+            nlohmann::json::parse(pull_json, nullptr, /*allow_exceptions=*/false);
+        if (root.is_discarded() || !root.is_object())
+            return orcapad_fail(ORCA_STATUS_INVALID_ARGUMENT, operation,
+                                "pull response is not a JSON object");
+        const auto upserts_it = root.find("upserts");
+        if (upserts_it == root.end() || !upserts_it->is_array())
+            return orcapad_fail(ORCA_STATUS_INVALID_ARGUMENT, operation,
+                                "pull response has no upserts list");
+
+        struct Pulled {
+            std::string name, id, type, inherits, problem;
+            long long updated_time = 0;
+        };
+        std::vector<Pulled> pulled;
+        // OrcaCloudServiceAgent::get_user_presets: each profile becomes the
+        // string map PresetBundle::load_user_presets takes, keyed by name.
+        std::map<std::string, std::map<std::string, std::string>> user_presets;
+        for (const nlohmann::json &item : *upserts_it) {
+            if (!item.is_object())
+                return orcapad_fail(ORCA_STATUS_INVALID_ARGUMENT, operation,
+                                    "pull response lists a profile that is not an object");
+            Pulled entry;
+            entry.id = orcapad_json_string(item, "id");
+            entry.updated_time = orcapad_json_integer(item, ORCA_JSON_KEY_UPDATE_TIME);
+            const auto content_it = item.find("content");
+            std::map<std::string, std::string> values;
+            if (content_it != item.end() && content_it->is_object()) {
+                // OrcaCloudServiceAgent::json_to_map
+                for (auto value = content_it->begin(); value != content_it->end(); ++value)
+                    values[value.key()] = value.value().is_string()
+                                              ? value.value().get<std::string>()
+                                              : value.value().dump();
+            } else {
+                entry.problem = "it has no settings";
+            }
+            if (values.find(BBL_JSON_KEY_SETTING_ID) == values.end())
+                values[BBL_JSON_KEY_SETTING_ID] = entry.id;
+            if (values.find(BBL_JSON_KEY_USER_ID) == values.end())
+                values[BBL_JSON_KEY_USER_ID] = account;
+            if (values.find(ORCA_JSON_KEY_UPDATE_TIME) == values.end())
+                values[ORCA_JSON_KEY_UPDATE_TIME] = std::to_string(entry.updated_time);
+            const auto name_it = values.find(BBL_JSON_KEY_NAME);
+            entry.name = name_it != values.end() ? name_it->second : std::string();
+            if (entry.name.empty()) entry.name = orcapad_json_string(item, "name");
+            if (entry.name.empty()) entry.name = entry.id;
+            const auto type_it = values.find(BBL_JSON_KEY_TYPE);
+            entry.type = type_it != values.end() ? type_it->second : std::string();
+            const auto inherits_it = values.find(BBL_JSON_KEY_INHERITS);
+            entry.inherits =
+                inherits_it != values.end() ? inherits_it->second : std::string();
+            if (entry.name.empty())
+                return orcapad_fail(ORCA_STATUS_INVALID_ARGUMENT, operation,
+                                    "pull response lists a profile with no id and no name");
+            // The settings as the engine will read them (it trusts the map).
+            entry.id = values[BBL_JSON_KEY_SETTING_ID];
+            entry.updated_time =
+                std::atoll(values[ORCA_JSON_KEY_UPDATE_TIME].c_str());
+            user_presets[entry.name] = std::move(values);
+            pulled.push_back(std::move(entry));
+        }
+
+        // What this account has on the device before the pull.
+        struct Before { long long updated_time; std::string setting_id; };
+        std::map<std::pair<std::string, std::string>, Before> before;
+        const std::initializer_list<std::pair<const char *, Slic3r::PresetCollection *>>
+            collections = {{PRESET_IOT_PRINT_TYPE, &bundle.prints},
+                           {PRESET_IOT_FILAMENT_TYPE, &bundle.filaments},
+                           {PRESET_IOT_PRINTER_TYPE, &bundle.printers}};
+        for (const auto &pair : collections)
+            for (const Slic3r::Preset &preset : *pair.second)
+                if (preset.is_user())
+                    before[{pair.first, preset.name}] = {preset.updated_time,
+                                                         preset.setting_id};
+
+        // GUI_App::reload_settings: unsaved edits survive a sync.
+        struct Snapshot {
+            std::string name;
+            Slic3r::DynamicPrintConfig config;
+            bool dirty;
+        };
+        const auto snapshot = [](const Slic3r::PresetCollection &collection) {
+            return Snapshot{collection.get_selected_preset().name,
+                            collection.get_edited_preset().config,
+                            collection.get_selected_preset().is_dirty};
+        };
+        const Snapshot print_snapshot = snapshot(bundle.prints);
+        const Snapshot filament_snapshot = snapshot(bundle.filaments);
+        const Snapshot printer_snapshot = snapshot(bundle.printers);
+
+        std::string engine_errors;
+        try {
+            bundle.load_user_presets(presets->app_config, user_presets,
+                                     Slic3r::ForwardCompatibilitySubstitutionRule::Enable);
+        } catch (const Slic3r::RuntimeError &error) {
+            // The engine loads what it can and reports the rest together.
+            engine_errors = error.what();
+        }
+        // save_user_presets() never fills this list (desktop comment).
+        std::map<std::string, std::string> unused_delete_list;
+        bundle.save_user_presets(presets->app_config, unused_delete_list);
+
+        const auto restore = [](Slic3r::PresetCollection &collection,
+                                const Snapshot &saved) {
+            if (!saved.dirty) return; // nothing to protect; cloud updates stand
+            Slic3r::Preset *preset = collection.find_preset(saved.name, false, true);
+            if (!preset || preset->name != saved.name) return;
+            if (collection.get_selected_preset().name != saved.name)
+                collection.select_preset_by_name(saved.name, true);
+            collection.get_edited_preset().config = saved.config;
+            collection.get_selected_preset().is_dirty = saved.dirty;
+            collection.get_edited_preset().is_dirty = saved.dirty;
+        };
+        restore(bundle.prints, print_snapshot);
+        restore(bundle.filaments, filament_snapshot);
+        restore(bundle.printers, printer_snapshot);
+
+        // The outcome per profile, read back from the engine.
+        nlohmann::json added = nlohmann::json::array();
+        nlohmann::json updated = nlohmann::json::array();
+        nlohmann::json kept_local = nlohmann::json::array();
+        nlohmann::json skipped = nlohmann::json::array();
+        nlohmann::json removed = nlohmann::json::array();
+        size_t unchanged = 0;
+        std::set<std::pair<std::string, std::string>> present;
+        for (const Pulled &entry : pulled) {
+            const nlohmann::json described = {{"name", entry.name},
+                                              {"type", entry.type}};
+            Slic3r::PresetCollection *collection =
+                orcapad_collection_for_iot_type(bundle, entry.type);
+            // The stored preset, not the working copy of a selected one.
+            const Slic3r::Preset *loaded =
+                collection ? collection->find_preset(entry.name, false, true) : nullptr;
+            if (loaded && loaded->name != entry.name) loaded = nullptr;
+            if (loaded && loaded->is_user() && loaded->setting_id == entry.id) {
+                present.insert({entry.type, entry.name});
+                const auto was = before.find({entry.type, entry.name});
+                if (was == before.end())
+                    added.push_back(described);
+                else if (was->second.updated_time < entry.updated_time &&
+                         loaded->updated_time == entry.updated_time)
+                    updated.push_back(described);
+                else if (was->second.updated_time > entry.updated_time)
+                    kept_local.push_back(described);
+                else
+                    ++unchanged;
+                continue;
+            }
+            // Why the engine passed it over (PresetCollection::load_user_preset).
+            std::string reason = entry.problem;
+            const auto &values = user_presets[entry.name];
+            const auto version_it = values.find(BBL_JSON_KEY_VERSION);
+            if (!reason.empty()) {
+            } else if (!collection) {
+                reason = entry.type.empty() ? "it has no preset type"
+                                            : "its preset type is not one OrcaSlicer syncs";
+            } else if (version_it == values.end() ||
+                       !Slic3r::Semver::parse(version_it->second)) {
+                reason = "it has no valid version";
+            } else if (!entry.inherits.empty() &&
+                       !collection->find_preset2(entry.inherits, true)) {
+                reason = "its parent preset \"" + entry.inherits +
+                         "\" is not available on this device";
+            } else if (loaded && !loaded->is_user()) {
+                reason = "a built-in preset already has this name";
+            } else {
+                reason = "the engine did not accept it";
+            }
+            nlohmann::json item = described;
+            item["reason"] = reason;
+            skipped.push_back(std::move(item));
+        }
+        for (const auto &was : before) {
+            if (was.second.setting_id.empty()) continue; // never synced: local only
+            Slic3r::PresetCollection *collection =
+                orcapad_collection_for_iot_type(bundle, was.first.first);
+            const Slic3r::Preset *still =
+                collection->find_preset(was.first.second, false, true);
+            if (!still || still->name != was.first.second || !still->is_user())
+                removed.push_back({{"name", was.first.second},
+                                   {"type", was.first.first}});
+        }
+
+        const nlohmann::json out = {
+            {"received", pulled.size()},
+            {"added", added},
+            {"updated", updated},
+            {"unchanged", unchanged},
+            {"kept_local", kept_local},
+            {"removed", removed},
+            {"skipped", skipped},
+            {"errors", engine_errors},
+            {"next_cursor", orcapad_json_integer(root, "next_cursor")},
+        };
+        const std::string serialized = out.dump();
+        if (!orcapad_copy_string(serialized.c_str(), out_json))
+            return orcapad_fail(ORCA_STATUS_OUT_OF_MEMORY, operation,
+                                "could not allocate the sync report");
         return orcapad_ok();
     });
 }
