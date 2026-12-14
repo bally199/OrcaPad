@@ -23,6 +23,13 @@ your local network. It sends them the files you choose to print and shows the
 printer's own web interface. It does not contact any server run by the
 developer.
 
+If you choose to sign in to Orca Cloud, OrcaPad shows Orca Cloud's own
+sign-in page and talks to Orca Cloud's servers, which are run by the
+OrcaSlicer team under their own terms and privacy policy
+(https://cloud.orcaslicer.com/terms-and-privacy). Your Orca Cloud session is
+kept in this device's Keychain and removed when you sign out. Nothing is sent
+to Orca Cloud unless you sign in. OrcaPad is not the official OrcaSlicer app.
+
 ## TestFlight and the App Store
 
 When you test OrcaPad through TestFlight, Apple may collect crash reports,

@@ -13,6 +13,7 @@ enum StatusSubsystem: String, CaseIterable, Hashable, Sendable {
     case slice = "slice"
     case preview = "preview"
     case device = "device"
+    case cloud = "cloud"
 }
 
 enum AppFailure: Error, LocalizedError, Sendable {

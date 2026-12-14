@@ -25,6 +25,7 @@ struct HomeView: View {
     @State private var importMode: ImportMode = .project
     @State private var importPresented = false
     @State private var recentProjects: [URL] = []
+    @State private var cloudLoginPresented = false
 
     private static let projectTypes: [UTType] =
         [UTType(filenameExtension: "3mf", conformingTo: .data)].compactMap { $0 }
@@ -90,21 +91,79 @@ struct HomeView: View {
     // MARK: Account
 
     private var accountCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let cloud = environment.cloud
+        return VStack(alignment: .leading, spacing: 10) {
             Text("Orca Cloud")
                 .font(.headline)
-            Text("Sign-in and profile sync are not available in this build yet.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Button("Sign in") {}
-                .buttonStyle(.borderedProminent)
-                .tint(DesktopTheme.accent)
-                .disabled(true)
+            if let account = cloud.account {
+                HStack(spacing: 10) {
+                    accountAvatar(account)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(account.title)
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                        if !account.username.isEmpty {
+                            Text("@" + account.username)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+                Text("Signed in. Profile sync is not available in this build yet.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Sign out") {
+                    Task { await cloud.signOut() }
+                }
+                .buttonStyle(.bordered)
+                .disabled(cloud.isWorking)
+            } else {
+                Text("Sign in with your Orca Cloud account. Profile sync is not available in this build yet.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Sign in") { cloudLoginPresented = true }
+                    .buttonStyle(.borderedProminent)
+                    .tint(DesktopTheme.accent)
+                    .disabled(cloud.isWorking)
+            }
+            if !cloudLoginPresented, let notice = cloud.notice {
+                Text(notice)
+                    .font(.footnote)
+                    .foregroundStyle(.yellow)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(DesktopTheme.cardBackground, in: RoundedRectangle(cornerRadius: 10))
+        .sheet(isPresented: $cloudLoginPresented) {
+            OrcaCloudLoginSheet()
+        }
+    }
+
+    @ViewBuilder
+    private func accountAvatar(_ account: OrcaCloudAccount) -> some View {
+        let placeholder = Image(systemName: "person.crop.circle.fill")
+            .resizable()
+            .foregroundStyle(.secondary)
+        Group {
+            if let url = URL(string: account.avatarURL), url.scheme?.lowercased() == "https" {
+                AsyncImage(url: url) { phase in
+                    if let image = phase.image {
+                        image.resizable().scaledToFill()
+                    } else {
+                        placeholder
+                    }
+                }
+            } else {
+                placeholder
+            }
+        }
+        .frame(width: 36, height: 36)
+        .clipShape(Circle())
     }
 
     @ViewBuilder

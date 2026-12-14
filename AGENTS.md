@@ -24,6 +24,9 @@ scope changes; LESSONS.md on every corrected mistake.
   Scoped exception [USER 2026-10-07]: the Device tab may embed the connected
   printer's OWN web interface (desktop PrinterWebView parity); OrcaPad's
   own UI stays native.
+  Second scoped exception [fork USER 2026-12-14]: the Orca Cloud sign-in
+  sheet shows the service's OWN login page (desktop WebUserLoginDialog
+  parity), nothing else.
 - Skip the exotic tools (seam/support painting, MMU segmentation, CAD editing)
   until the core loop is complete and shipped. [USER 2026-10-26: painting is
   UNLOCKED for 0.11 once 0.10 (core loop complete) ships; CAD editing stays

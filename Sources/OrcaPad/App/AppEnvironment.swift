@@ -20,6 +20,8 @@ final class AppEnvironment {
     /// Online system-profile updates (0.19 flagship, Preferences ▸ Presets
     /// and the launch check below).
     let profileUpdates: ProfileUpdates
+    /// The Orca Cloud account (Home page sign-in).
+    let cloud: OrcaCloudStore
     private(set) var isBootstrapping = false
     /// Top bar ▸ Print plate: asks the Device page to open its send sheet
     /// (the Device page clears it once handled, or when it is left).
@@ -34,6 +36,7 @@ final class AppEnvironment {
         printHost = PrintHostService(status: status)
         printers = PrinterStore(status: status)
         profileUpdates = ProfileUpdates(status: status)
+        cloud = OrcaCloudStore(status: status)
         // Preset operations must REJECT (not silently queue) while the
         // engine is slicing — they would park on the engine mutex for the
         // whole slice and apply minutes later.
@@ -179,6 +182,7 @@ final class AppEnvironment {
         }
         await restoreAutosaveIfNeeded()
         await checkProfileUpdatesAtLaunch()
+        await cloud.restore()
     }
 
     // MARK: Downloads folder (desktop "Downloads folder" parity)
