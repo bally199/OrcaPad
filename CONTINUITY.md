@@ -18,8 +18,28 @@
     tooltips): 650 items, 164 features, 82% (was 88% against 2.4.2). Four
     "not yet triaged" features hold the 2.5 additions (context menu,
     keyboard, preferences/menus, dialogs) — triage them into real features.
-  * OPEN: profile SYNC with Orca Cloud is not built. Bambu LAN mode is not
-    built. Prebuilt/ is stale (v42).
+  * Orca Cloud profile sync, DOWNLOAD side (ABI v44, 2026-12-14): the
+    signed-in account's presets live in <data>/user/<account id> (desktop
+    preset_folder; orca_presets_new_for_account / set_account reload the
+    bundle). AppEnvironment+Cloud.syncCloudPresets pulls
+    GET api.orcaslicer.com/api/v1/sync/pull (no cursor = full set) and hands
+    the body to orca_presets_apply_cloud_pull, which runs the engine's own
+    load_user_presets/save_user_presets and returns a per-profile report
+    (Home card shows it). Contract-tested with payloads the engine itself
+    produces (orca_presets_cloud_payload); NOT yet run against the live
+    service — the real pull body has not been seen. Engine facts that shaped
+    it: load_user_presets REMOVES synced presets missing from the set it is
+    given (so a non-pull body is rejected first); a device copy newer than
+    the cloud's is marked sync_info "update" and then not removed;
+    find_preset(name) returns the EDITED copy of a selected preset (pass
+    real=true); presets saved locally in an account folder have an empty
+    user_id until desktop's check_and_fix_user_presets_syncinfo runs.
+  * OPEN (sync): upload (push/force-push, 409 conflicts, deletes via
+    sync/delete), desktop's offer to migrate signed-out presets into a new
+    account, periodic sync. Bambu LAN mode is not built. Prebuilt/ is stale.
+  * CI: macOS jobs run on the user's own Mac when the repo variable
+    MACOS_RUNNER=self-hosted is set (self-hosted runner "Adams-MacBook-Pro",
+    Xcode 27.2); select-xcode.sh exports DEVELOPER_DIR instead of sudo.
   * ThreadSanitizer reports in UPSTREAM code, left alone (same on desktop):
     libnest2d _Item lazy vertex caches in the parallel placer,
     create_face_neighbors_index, ConflictChecker's `find` flag, Orient's

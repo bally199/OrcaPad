@@ -131,6 +131,14 @@ struct OrcaCloudAuthClient: Sendable {
     }
 
     private func send(_ request: URLRequest) async throws -> Data {
+        try await OrcaCloudHTTP.send(request, with: urlSession)
+    }
+}
+
+/// One Orca Cloud HTTP exchange: transport failures, non-2xx answers and
+/// the service's error bodies become `OrcaCloudError`.
+enum OrcaCloudHTTP {
+    static func send(_ request: URLRequest, with urlSession: URLSession) async throws -> Data {
         let data: Data
         let response: URLResponse
         do {
@@ -142,7 +150,7 @@ struct OrcaCloudAuthClient: Sendable {
             throw OrcaCloudError.malformedResponse("the answer is not HTTP")
         }
         guard (200..<300).contains(http.statusCode) else {
-            let (code, message) = Self.errorDetail(data)
+            let (code, message) = errorDetail(data)
             throw OrcaCloudError.http(status: http.statusCode, code: code, message: message)
         }
         return data

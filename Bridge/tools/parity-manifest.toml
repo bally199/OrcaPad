@@ -917,11 +917,16 @@ note = "Auto toggle in the Prepare pill: revision-observing task with 1.5s debou
 id = "prepare.preset-sync"
 area = "prepare"
 title = "OrcaCloud preset sync"
-status = "missing"
+status = "partial"
 desktop = ["menu:Sync Presets", "pref:Auto sync user presets (Printer/Filament/Process)", "pref:Preferences sync",
            "pref:Preset sync", "pref:User sync", "dialog:OAuthDialog"]
+evidence = ["abi:orca_presets_apply_cloud_pull", "abi:orca_presets_set_account",
+            "abi:orca_presets_new_for_account", 'client:func syncCloudPresets\(',
+            'client:func pullProfiles\(']
 work = "Client-reimpl"
 priority = 130
+gap = "DOWNLOAD only: sign-in, the per-account preset folder and a full pull applied through the engine's own load_user_presets are done (after sign-in, at launch and from Home > Sync now); uploading presets made or edited on the device, cloud deletes, the periodic background sync, the conflict dialog, the offer to move signed-out presets into a new account, and the sync preferences are not implemented"
+note = "ABI v44. The pull body goes to the engine unchanged and is applied as desktop applies it (get_user_presets -> load_user_presets -> save_user_presets); orca_presets_cloud_payload already returns the upload content for the push side"
 
 [[feature]]
 id = "prepare.profile-updates"

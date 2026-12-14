@@ -27,8 +27,11 @@ If you choose to sign in to Orca Cloud, OrcaPad shows Orca Cloud's own
 sign-in page and talks to Orca Cloud's servers, which are run by the
 OrcaSlicer team under their own terms and privacy policy
 (https://cloud.orcaslicer.com/terms-and-privacy). Your Orca Cloud session is
-kept in this device's Keychain and removed when you sign out. Nothing is sent
-to Orca Cloud unless you sign in. OrcaPad is not the official OrcaSlicer app.
+kept in this device's Keychain and removed when you sign out. While you are
+signed in, OrcaPad downloads the printer, filament and process presets stored
+in your Orca Cloud account and keeps them on this device in a folder of their
+own; it does not upload presets. Nothing is sent to Orca Cloud unless you sign
+in. OrcaPad is not the official OrcaSlicer app.
 
 ## TestFlight and the App Store
 

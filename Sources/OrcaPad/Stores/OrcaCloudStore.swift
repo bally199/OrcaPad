@@ -3,6 +3,7 @@
 
 import Foundation
 import Observation
+import OrcaBridge
 
 /// The Orca Cloud account: who is signed in, the sign-in attempt in
 /// progress, and the session kept in the Keychain between launches.
@@ -20,8 +21,22 @@ final class OrcaCloudStore {
     /// Why the last sign-in, refresh or sign-out did not go as asked.
     private(set) var notice: String?
 
+    /// Where the download of the account's presets stands.
+    enum SyncPhase: Equatable {
+        case idle
+        case working
+        case done(EnginePresets.CloudPullReport, at: Date)
+        case failed(String)
+    }
+    private(set) var sync: SyncPhase = .idle
+
+    /// Called after the signed-in account changed (sign-in, sign-out, a
+    /// session the server ended): the app switches the preset folder.
+    var onAccountChanged: (@MainActor (OrcaCloudAccount?) async -> Void)?
+
     private let status: StatusCenter
     private let client = OrcaCloudAuthClient()
+    private let syncClient = OrcaCloudSyncClient()
     private let loopback = OrcaCloudLoopbackServer()
     /// The live session (access token in memory only); nil while signed out
     /// or while the stored session has not been refreshed yet (offline).
@@ -35,6 +50,17 @@ final class OrcaCloudStore {
     }
 
     // MARK: Launch
+
+    /// Who was signed in, read from the Keychain with no network: the app
+    /// needs it before it loads presets, because the account decides which
+    /// preset folder is shown. `restore()` then brings the session to life.
+    func loadStoredAccount() {
+        do {
+            account = try OrcaCloudKeychain.load()?.account
+        } catch {
+            status.report(.cloud, "Orca Cloud: \(error.localizedDescription)")
+        }
+    }
 
     /// Restores the stored session: the account shows at once (so being
     /// offline does not sign anyone out, as on desktop), then the refresh
@@ -183,9 +209,11 @@ final class OrcaCloudStore {
             refreshToken: refreshToken,
             expiresAt: new.expiresAt
         )
+        let previousAccount = account?.userID
         session = established
         account = established.account
         notice = nil
+        accountDidChange(from: previousAccount)
         do {
             try OrcaCloudKeychain.save(OrcaCloudStoredSecret(
                 refreshToken: refreshToken, account: established.account))
@@ -198,12 +226,89 @@ final class OrcaCloudStore {
     }
 
     private func clearLocalSession() {
+        let previousAccount = account?.userID
         session = nil
         account = nil
+        sync = .idle
+        accountDidChange(from: previousAccount)
         do {
             try OrcaCloudKeychain.delete()
         } catch {
             status.report(.cloud, "Orca Cloud: \(error.localizedDescription)")
+        }
+    }
+
+    private func accountDidChange(from previous: String?) {
+        guard previous != account?.userID else { return }
+        let current = account
+        Task { await self.onAccountChanged?(current) }
+    }
+
+    // MARK: Profile sync (download)
+
+    /// One sync at a time; false when one is already running.
+    func beginSync() -> Bool {
+        if sync == .working { return false }
+        sync = .working
+        return true
+    }
+
+    func finishSync(_ report: EnginePresets.CloudPullReport) {
+        sync = .done(report, at: Date())
+        let changed = report.added.count + report.updated.count + report.removed.count
+        status.report(
+            .cloud,
+            "Orca Cloud: presets synced — \(report.received) in the account, " +
+                "\(changed) changed here, \(report.skipped.count) not loaded"
+        )
+    }
+
+    func failSync(_ message: String) {
+        sync = .failed(message)
+        status.report(.cloud, "Orca Cloud: preset sync failed — \(message)")
+    }
+
+    /// The body of the account's `sync/pull` (its complete profile set).
+    /// An access token the server refuses is refreshed once and the request
+    /// repeated (desktop resolve_unauthorized).
+    func pullProfiles() async throws -> String {
+        let token = try await freshAccessToken()
+        do {
+            return try await syncClient.pull(accessToken: token)
+        } catch let error as OrcaCloudError where error.isUnauthorized {
+            let renewed = try await refreshSession()
+            return try await syncClient.pull(accessToken: renewed)
+        }
+    }
+
+    /// The live access token, refreshed first when it is missing or due
+    /// within the desktop's refresh window.
+    private func freshAccessToken() async throws -> String {
+        if let session {
+            guard let expiresAt = session.expiresAt else { return session.accessToken }
+            if expiresAt.timeIntervalSinceNow > OrcaCloudConfig.refreshSkew {
+                return session.accessToken
+            }
+        }
+        return try await refreshSession()
+    }
+
+    /// Exchanges the refresh token for a new session (it rotates on every
+    /// use). A refusal ends the session, as at launch.
+    private func refreshSession() async throws -> String {
+        var refreshToken = session?.refreshToken ?? ""
+        if refreshToken.isEmpty {
+            refreshToken = try OrcaCloudKeychain.load()?.refreshToken ?? ""
+        }
+        guard !refreshToken.isEmpty else { throw OrcaCloudError.notSignedIn }
+        do {
+            let refreshed = try await client.refresh(refreshToken: refreshToken)
+            establish(refreshed, previousRefreshToken: refreshToken)
+            return refreshed.accessToken
+        } catch let error as OrcaCloudError where error.isRejection {
+            clearLocalSession()
+            notice = "Your Orca Cloud session has ended. Sign in again."
+            throw error
         }
     }
 

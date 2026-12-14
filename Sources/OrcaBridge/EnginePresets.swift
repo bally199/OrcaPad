@@ -77,14 +77,21 @@ public final class EnginePresets: @unchecked Sendable {
     private var handle: OpaquePointer?
     private let lock = NSLock()
 
-    public static func create(dataDir: String) -> Result<EnginePresets, BridgeError> {
+    /// Loads the system presets and the user presets of `account` — an Orca
+    /// Cloud account id, or "" for the signed-out (default) folder.
+    public static func create(
+        dataDir: String,
+        account: String = ""
+    ) -> Result<EnginePresets, BridgeError> {
         let operation = "EnginePresets.create"
         if let error = bridgeABIFailure(operation: operation) {
             return .failure(error)
         }
         var handle: OpaquePointer?
         if let error = bridgeFailure(operation: operation, call: {
-            dataDir.withCString { orca_presets_new($0, &handle) }
+            dataDir.withCString { directory in
+                account.withCString { orca_presets_new_for_account(directory, $0, &handle) }
+            }
         }) {
             return .failure(error)
         }
@@ -885,6 +892,114 @@ public final class EnginePresets: @unchecked Sendable {
             return .failure(error)
         }
         return decodeOwnedJSON(&owned, as: LegacyFilamentMigration.self, operation: operation)
+    }
+
+    // MARK: Orca Cloud account folder and profile sync (ABI v44)
+
+    /// What an account id must look like to name its preset folder: the
+    /// Bridge's own rule (one folder name of letters, digits, '-' and '_').
+    public static func isValidAccountID(_ id: String) -> Bool {
+        guard !id.isEmpty, id.utf8.count <= 128, id != "default",
+              let first = id.unicodeScalars.first, first != "_", first != "-"
+        else { return false }
+        return id.unicodeScalars.allSatisfy { scalar in
+            switch scalar {
+            case "a"..."z", "A"..."Z", "0"..."9", "-", "_": return true
+            default: return false
+            }
+        }
+    }
+
+    /// Switches the session to the user presets of `account` ("" = signed
+    /// out). The bundle is reloaded as at launch: selections return to the
+    /// engine defaults and unsaved edits are dropped, so re-select after.
+    public func setAccount(_ account: String) -> Result<Void, BridgeError> {
+        let operation = "EnginePresets.setAccount"
+        lock.lock(); defer { lock.unlock() }
+        guard let handle else { return .failure(invalidHandle(operation)) }
+        if let error = bridgeFailure(operation: operation, call: {
+            account.withCString { orca_presets_set_account(handle, $0) }
+        }) {
+            return .failure(error)
+        }
+        return .success(())
+    }
+
+    /// The account whose user presets are loaded; "" = signed out.
+    public func account() -> Result<String, BridgeError> {
+        let operation = "EnginePresets.account"
+        lock.lock(); defer { lock.unlock() }
+        guard let handle else { return .failure(invalidHandle(operation)) }
+        var owned = orca_owned_string()
+        if let error = bridgeFailure(operation: operation, call: {
+            orca_presets_account(handle, &owned)
+        }) {
+            orca_owned_string_dispose(&owned)
+            return .failure(error)
+        }
+        return consumeBridgeString(&owned, operation: operation)
+    }
+
+    /// What one cloud pull did to the device's presets, per profile, as the
+    /// engine reports it.
+    public struct CloudPullReport: Sendable, Equatable, Decodable {
+        public struct Profile: Sendable, Equatable, Decodable {
+            public let name: String
+            /// "print" (process), "filament" or "printer".
+            public let type: String
+            /// Only for skipped profiles: why the engine passed it over.
+            public let reason: String?
+        }
+        /// Profiles the account has in the cloud.
+        public let received: Int
+        public let added: [Profile]
+        public let updated: [Profile]
+        public let unchanged: Int
+        /// The device's copy is newer than the cloud's and was kept.
+        public let keptLocal: [Profile]
+        /// Deleted in the cloud, so removed from the device.
+        public let removed: [Profile]
+        public let skipped: [Profile]
+        /// Engine error text, empty when there was none.
+        public let errors: String
+
+        enum CodingKeys: String, CodingKey {
+            case received, added, updated, unchanged, removed, skipped, errors
+            case keptLocal = "kept_local"
+        }
+    }
+
+    /// Applies the body of an Orca Cloud `sync/pull` (the account's complete
+    /// profile set) as desktop does. Needs an account (`setAccount`). A body
+    /// that is not a pull response is rejected and changes nothing.
+    public func applyCloudPull(json: String) -> Result<CloudPullReport, BridgeError> {
+        let operation = "EnginePresets.applyCloudPull"
+        lock.lock(); defer { lock.unlock() }
+        guard let handle else { return .failure(invalidHandle(operation)) }
+        var owned = orca_owned_string()
+        if let error = bridgeFailure(operation: operation, call: {
+            json.withCString { orca_presets_apply_cloud_pull(handle, $0, &owned) }
+        }) {
+            orca_owned_string_dispose(&owned)
+            return .failure(error)
+        }
+        return decodeOwnedJSON(&owned, as: CloudPullReport.self, operation: operation)
+    }
+
+    /// What desktop would upload for the user preset `name`: the content of
+    /// a sync push, as JSON text.
+    public func cloudPayload(kind: PresetKind, name: String) -> Result<String, BridgeError> {
+        let operation = "EnginePresets.cloudPayload"
+        lock.lock(); defer { lock.unlock() }
+        guard let handle else { return .failure(invalidHandle(operation)) }
+        var owned = orca_owned_string()
+        if let error = bridgeFailure(operation: operation, call: {
+            name.withCString { orca_presets_cloud_payload(handle, kind.rawValue, $0, &owned) }
+        }) {
+            orca_owned_string_dispose(&owned)
+            return .failure(error)
+        }
+        return consumeBridgeString(&owned, operation: operation)
     }
 
     private func decodeOwnedJSON<Value: Decodable>(

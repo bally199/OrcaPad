@@ -153,6 +153,9 @@ final class PresetStore {
         let id = UUID()
         let message: String
     }
+    /// The Orca Cloud account whose user presets are loaded (desktop
+    /// "preset_folder"); "" = the signed-out, default folder.
+    private(set) var accountID = ""
     private(set) var legacyFilamentPrompt: LegacyFilamentPrompt?
     private(set) var legacyFilamentNotice: LegacyFilamentNotice?
     private static let legacyFilamentDontRemindKey = "preset.legacyFilamentsDontRemind"
@@ -180,7 +183,10 @@ final class PresetStore {
 
     var engineForSlicing: EnginePresets? { engine }
 
-    func load() async {
+    /// `account`: the signed-in Orca Cloud account id whose preset folder
+    /// to load, or "" (signed out). A Retry reloads the same folder.
+    func load(account requestedAccount: String? = nil) async {
+        let account = requestedAccount ?? accountID
         switch phase {
         case .idle, .failed:
             break
@@ -188,6 +194,8 @@ final class PresetStore {
             return
         }
         phase = .loading
+        // Recorded before the load so a Retry asks for the same folder.
+        accountID = account
         status.report(.presets, "presets: loading…")
         let stored = PresetSelection(
             machine: UserDefaults.standard.string(
@@ -207,7 +215,8 @@ final class PresetStore {
                 EnginePaths.bundledResourcesDirectory.path
             ).get()
             let engine = try EnginePresets.create(
-                dataDir: dataDirectory.path
+                dataDir: dataDirectory.path,
+                account: account
             ).get()
             let machines = try engine.entries(kind: .machine).get()
             let filaments = try engine.entries(kind: .filament).get()
@@ -406,6 +415,87 @@ final class PresetStore {
         case .failure(let failure):
             status.report(.presets, failure: failure)
         }
+    }
+
+    // MARK: Orca Cloud account folder and profile sync (ABI v44)
+
+    /// Why a preset-folder switch or a cloud pull did not run.
+    private func cloudBlockReason() -> String? {
+        if engine == nil || !isReady { return "presets are not loaded yet" }
+        if isSelecting { return "presets are busy" }
+        if isEngineBusy { return "a slice is running" }
+        return nil
+    }
+
+    /// Desktop sign-in/sign-out: shows the user presets of `account` (""
+    /// = signed out) instead of the current folder's. The engine reloads its
+    /// bundle, so the last selection is re-applied where those presets still
+    /// exist; unsaved edits are dropped. Returns nil on success, else why
+    /// the switch did not happen.
+    func applyAccount(_ account: String) async -> String? {
+        if account == accountID { return nil }
+        if let blocked = cloudBlockReason() { return blocked }
+        guard let engine else { return "presets are not loaded yet" }
+        isSelecting = true
+        defer { isSelecting = false }
+        let stored = selection
+        let memory = bedTypeMemory
+        let result = await BackgroundWork.run(operation: "switch preset folder") {
+            try engine.setAccount(account).get()
+            var reselected = false
+            if stored.isComplete {
+                do {
+                    try engine.select(
+                        machine: stored.machine,
+                        filament: stored.filament,
+                        process: stored.process
+                    ).get()
+                    reselected = true
+                } catch let error as BridgeError
+                    where error.status == .notFound || error.status == .invalidConfiguration {
+                    // The other folder does not have that selection: the
+                    // engine defaults of the reload stand.
+                    reselected = false
+                }
+            }
+            let machine = try engine.current(kind: .machine).get()
+            _ = try BedTypeMemory.apply(memory[machine], engine: engine)
+            return reselected
+        }
+        switch result {
+        case .success:
+            accountID = account
+            _ = await refreshFromEngine()
+            status.report(
+                .presets,
+                account.isEmpty ? "presets: signed-out folder loaded" : "presets: account folder loaded"
+            )
+            return nil
+        case .failure(let failure):
+            status.report(.presets, failure: failure)
+            return failure.localizedDescription
+        }
+    }
+
+    /// Applies an Orca Cloud pull (the account's complete profile set) as
+    /// desktop does and refreshes every listing.
+    func applyCloudPull(_ body: String) async -> Result<EnginePresets.CloudPullReport, AppFailure> {
+        if let blocked = cloudBlockReason() {
+            return .failure(.invariant(operation: "sync presets", diagnostic: blocked))
+        }
+        guard let engine, !accountID.isEmpty else {
+            return .failure(.invariant(
+                operation: "sync presets", diagnostic: "no account folder is loaded"))
+        }
+        isSelecting = true
+        defer { isSelecting = false }
+        let result = await BackgroundWork.run(operation: "sync presets") {
+            try engine.applyCloudPull(json: body).get()
+        }
+        if case .success = result {
+            _ = await refreshFromEngine()
+        }
+        return result
     }
 
     /// Selects the preset of `kind`. Returns whether the engine committed

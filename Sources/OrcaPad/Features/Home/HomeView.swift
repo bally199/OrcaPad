@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (c) 2026 OrcaPad contributors
 
+import OrcaBridge
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -110,17 +111,26 @@ struct HomeView: View {
                         }
                     }
                 }
-                Text("Signed in. Profile sync is not available in this build yet.")
+                syncStatus(cloud.sync)
+                HStack(spacing: 10) {
+                    Button("Sync now") {
+                        Task { await environment.syncCloudPresets() }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(DesktopTheme.accent)
+                    .disabled(cloud.isWorking || cloud.sync == .working)
+                    Button("Sign out") {
+                        Task { await cloud.signOut() }
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(cloud.isWorking || cloud.sync == .working)
+                }
+                Text("Your account's presets are downloaded to this device. Changes made here are not uploaded yet. Presets made while signed out are hidden while you are signed in, as on desktop.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Button("Sign out") {
-                    Task { await cloud.signOut() }
-                }
-                .buttonStyle(.bordered)
-                .disabled(cloud.isWorking)
             } else {
-                Text("Sign in with your Orca Cloud account. Profile sync is not available in this build yet.")
+                Text("Sign in with your Orca Cloud account to download your presets.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -142,6 +152,74 @@ struct HomeView: View {
         .sheet(isPresented: $cloudLoginPresented) {
             OrcaCloudLoginSheet()
         }
+    }
+
+    // MARK: Preset sync
+
+    @ViewBuilder
+    private func syncStatus(_ phase: OrcaCloudStore.SyncPhase) -> some View {
+        switch phase {
+        case .idle:
+            Text("Presets have not been synced yet.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        case .working:
+            HStack(spacing: 8) {
+                ProgressView()
+                Text("Syncing presets…")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        case .failed(let message):
+            Text("Presets were not synced: \(message)")
+                .font(.footnote)
+                .foregroundStyle(.yellow)
+                .fixedSize(horizontal: false, vertical: true)
+        case .done(let report, let date):
+            VStack(alignment: .leading, spacing: 6) {
+                Text(Self.syncSummary(report, at: date))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !report.skipped.isEmpty || !report.errors.isEmpty {
+                    DisclosureGroup("\(report.skipped.count) could not be loaded") {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(Array(report.skipped.enumerated()), id: \.offset) { _, profile in
+                                Text("\(profile.name) — \(profile.reason ?? "no reason given")")
+                                    .font(.footnote)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            if !report.errors.isEmpty {
+                                Text(report.errors)
+                                    .font(.footnote)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 4)
+                    }
+                    .font(.footnote)
+                    .tint(.yellow)
+                    .foregroundStyle(.yellow)
+                }
+            }
+        }
+    }
+
+    /// "Synced 14:02. 23 presets in your account: 3 new, 1 updated here."
+    static func syncSummary(_ report: EnginePresets.CloudPullReport, at date: Date) -> String {
+        let time = date.formatted(date: .omitted, time: .shortened)
+        var text = "Synced \(time). \(report.received) "
+            + (report.received == 1 ? "preset" : "presets") + " in your account"
+        var changes: [String] = []
+        if !report.added.isEmpty { changes.append("\(report.added.count) new") }
+        if !report.updated.isEmpty { changes.append("\(report.updated.count) updated") }
+        if !report.removed.isEmpty { changes.append("\(report.removed.count) removed") }
+        if !report.keptLocal.isEmpty {
+            changes.append("\(report.keptLocal.count) newer on this device, kept")
+        }
+        text += changes.isEmpty ? "; nothing changed here." : ": " + changes.joined(separator: ", ") + "."
+        return text
     }
 
     @ViewBuilder

@@ -47,6 +47,10 @@ final class AppEnvironment {
         // upload) is persisted back into the engine's printer records so
         // the NEXT upload does not repeat the refresh (desktop
         // save_oauth_credential parity).
+        // The signed-in account decides which preset folder is shown.
+        cloud.onAccountChanged = { [weak self] account in
+            await self?.cloudAccountChanged(account)
+        }
         printHost.onSimplyPrintTokenRefreshed = { [weak self] token in
             Task { await self?.updateCloudHostAPIKey(hostType: "simplyprint", apiKey: token) }
         }
@@ -175,7 +179,10 @@ final class AppEnvironment {
         defer { isBootstrapping = false }
         createDownloadsFolder()
         await document.bootstrap()
-        await presets.load()
+        // Desktop "preset_folder": a signed-in account's presets live in
+        // their own folder, so the account is read before presets load.
+        cloud.loadStoredAccount()
+        await presets.load(account: cloudPresetFolder(for: cloud.account))
         // The plate grid derives from the selected machine's bed (ABI v27).
         if let volume = presets.printVolume {
             await document.syncBed(volume)
@@ -183,6 +190,9 @@ final class AppEnvironment {
         await restoreAutosaveIfNeeded()
         await checkProfileUpdatesAtLaunch()
         await cloud.restore()
+        if cloud.isSignedIn {
+            await syncCloudPresets()
+        }
     }
 
     // MARK: Downloads folder (desktop "Downloads folder" parity)

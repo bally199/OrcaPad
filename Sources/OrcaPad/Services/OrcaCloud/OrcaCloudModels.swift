@@ -22,6 +22,8 @@ enum OrcaCloudConfig {
     static let loginPath = "/orcaslicer-login"
     static let tokenPath = "/auth/v1/token"
     static let logoutPath = "/auth/v1/logout"
+    /// Desktop ORCA_SYNC_PULL_PATH: the account's profiles.
+    static let syncPullPath = "/api/v1/sync/pull"
     /// Desktop auth_constants: the browser sign-in returns to
     /// `http://localhost:<port>/callback`; the first free port of three.
     static let loopbackPort: UInt16 = 41172
@@ -71,6 +73,13 @@ enum OrcaCloudError: Error, LocalizedError, Sendable, Equatable {
         case .notSignedIn:
             return "not signed in to Orca Cloud"
         }
+    }
+
+    /// The access token was refused: refresh it and ask once more (desktop
+    /// resolve_unauthorized).
+    var isUnauthorized: Bool {
+        if case .http(let status, _, _) = self { return status == 401 }
+        return false
     }
 
     /// A refresh the server refused (as opposed to one that never reached
