@@ -2,6 +2,27 @@
 
 ## PLAN
 
+- [2026-12-14 FORK bally199/OrcaPad, branch dev/orca-2.5.3] This fork
+  builds unsigned sideload IPAs in GitHub Actions (.github/workflows/
+  sideload.yml: engine slices compiled on macOS runners, no committed
+  Prebuilt/ in the loop). State:
+  * Engine pin v2.5.3 (was v2.4.2), real oneTBB, CGAL 6.2.1 host headers,
+    expat 2.10 fetched. ABI v43. Contract tests 69,230 checks, also clean
+    under ORCAPAD_HOST_SANITIZE=address.
+  * New: desktop-style shell (Home / Prepare / Preview / Device top bar),
+    2.5 filament preset migration, Orca Cloud SIGN-IN (Services/OrcaCloud,
+    Stores/OrcaCloudStore, Features/Home/OrcaCloudLoginView). Sign-in is
+    not verified against the live service yet (no account in CI).
+  * OPEN before merging to main: the parity ledger is not re-baselined
+    against the 2.5 desktop GUI (menus moved to NativeCommands.cpp, the
+    shortcut table to a registry, plate icons changed; 219 mismatches) —
+    its check is non-blocking on dev/** only. Profile SYNC with Orca Cloud
+    is not built. Bambu LAN mode is not built. Prebuilt/ is stale (v42).
+  * ThreadSanitizer reports in UPSTREAM code, left alone (same on desktop):
+    libnest2d _Item lazy vertex caches in the parallel placer,
+    create_face_neighbors_index, ConflictChecker's `find` flag, Orient's
+    std::cout writes.
+
 - [2026-11-XX CODE] 0.17/0.18/0.19 COMPLETE (three release cycles, ABI
   v40/v41/v42, parity 70% -> 88%; target 85% exceeded). Details in
   OUTCOMES. Remaining missing: prepare.filament-grouping (multi-nozzle
