@@ -13,11 +13,13 @@
     2.5 filament preset migration, Orca Cloud SIGN-IN (Services/OrcaCloud,
     Stores/OrcaCloudStore, Features/Home/OrcaCloudLoginView). Sign-in is
     not verified against the live service yet (no account in CI).
-  * OPEN before merging to main: the parity ledger is not re-baselined
-    against the 2.5 desktop GUI (menus moved to NativeCommands.cpp, the
-    shortcut table to a registry, plate icons changed; 219 mismatches) —
-    its check is non-blocking on dev/** only. Profile SYNC with Orca Cloud
-    is not built. Bambu LAN mode is not built. Prebuilt/ is stale (v42).
+  * Parity ledger re-baselined against the 2.5.3 desktop GUI (shortcut
+    table in Shortcuts.cpp, append_shortcut_item menus, plate hover
+    tooltips): 650 items, 164 features, 82% (was 88% against 2.4.2). Four
+    "not yet triaged" features hold the 2.5 additions (context menu,
+    keyboard, preferences/menus, dialogs) — triage them into real features.
+  * OPEN: profile SYNC with Orca Cloud is not built. Bambu LAN mode is not
+    built. Prebuilt/ is stale (v42).
   * ThreadSanitizer reports in UPSTREAM code, left alone (same on desktop):
     libnest2d _Item lazy vertex caches in the parallel placer,
     create_face_neighbors_index, ConflictChecker's `find` flag, Orient's

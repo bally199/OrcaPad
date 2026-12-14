@@ -54,7 +54,7 @@ id = "plate.import-cad"
 area = "plate"
 title = "STEP / SVG / Draco import"
 status = "deferred"
-desktop = ["format:FT_STEP", "format:FT_SVG", "format:FT_DRC", "pref:Show options when importing STEP file"]
+desktop = ["pref:STEP importing: Split into multiple objects", "pref:STEP importing: angle deflection", "pref:STEP importing: linear deflection", "format:FT_STEP", "format:FT_SVG", "format:FT_DRC", "pref:Show options when importing STEP file"]
 work = "Closure"
 reason = "deferred by user 2026-10-07: STEP/SVG need OpenCASCADE, DRC needs draco in the closure"
 
@@ -63,7 +63,7 @@ id = "plate.delete"
 area = "plate"
 title = "Delete selected / delete all"
 status = "done"
-desktop = ["menu:Delete selected", "menu:Delete all", "context:Delete", "context:Delete All"]
+desktop = ["menu:Delete Selected", "menu:Delete All", "context:Delete", "context:Delete All"]
 evidence = ["abi:orca_plater_object_delete", "abi:orca_plater_clear", 'client:func deleteAll\(']
 [[feature]]
 id = "plate.instances"
@@ -85,7 +85,7 @@ id = "plate.clone"
 area = "plate"
 title = "Clone selected (N copies as objects, optional arrange)"
 status = "done"
-desktop = ["menu:Clone selected", "context:Clone", "dialog:CloneDialog", "pref:Auto arrange plate after cloning"]
+desktop = ["menu:Clone Selected", "context:Clone", "dialog:CloneDialog", "pref:Auto arrange plate after cloning"]
 evidence = ["abi:orca_plater_clone_object", 'client:func cloneObject\(']
 note = "the arrange choice is per clone (\"Clone and arrange\"), not a stored preference"
 [[feature]]
@@ -93,7 +93,7 @@ id = "plate.selection"
 area = "plate"
 title = "Tap selection / deselect"
 status = "done"
-desktop = ["menu:Deselect all"]
+desktop = ["menu:Deselect All"]
 evidence = ['client:func select\(objectID: ObjectID\?', "client:func pick"]
 
 [[feature]]
@@ -101,7 +101,7 @@ id = "plate.multi-select"
 area = "plate"
 title = "Multi-select, rectangle select, select all"
 status = "done"
-desktop = ["menu:Select all", "context:Select All", "kb:Select multiple objects", "kb:Select objects by rectangle"]
+desktop = ["menu:Select All", "context:Select All", "kb:Select multiple objects", "kb:Select objects by rectangle"]
 evidence = ["abi:orca_plater_instances_set", "abi:orca_plater_instances_rotate",
             "abi:orca_plater_instances_delete",
             'client:func toggleSelect\(', 'client:func selectAll\(', "client:Add to previous selection",
@@ -198,7 +198,7 @@ id = "plate.split"
 area = "plate"
 title = "Split to objects / parts"
 status = "done"
-desktop = ["toolbar:splitobjects", "toolbar:splitvolumes", "context:Split", "context:To objects", "context:To parts"]
+desktop = ["toolbar:splitobjects", "toolbar:splitvolumes", "context:Split", "context:To Objects", "context:To Parts"]
 evidence = ["abi:orca_plater_split_objects", "abi:orca_plater_split_parts", 'client:func splitToObjects']
 [[feature]]
 id = "plate.merge"
@@ -213,7 +213,7 @@ id = "plate.mirror"
 area = "plate"
 title = "Mirror (X / Y / Z)"
 status = "done"
-desktop = ["context:Mirror", "context:Along X axis", "context:Along Y axis", "context:Along Z axis"]
+desktop = ["context:Mirror", "context:Along X Axis", "context:Along Y Axis", "context:Along Z Axis"]
 evidence = ["abi:orca_plater_instance_mirror", 'client:func mirrorObject\(',
             "client:normalSign = inst.mirrored"]
 [[feature]]
@@ -256,7 +256,7 @@ id = "plate.parts-modifiers"
 area = "plate"
 title = "Parts, modifiers, negative volumes, support blockers/enforcers"
 status = "done"
-desktop = ["context:{_(item.first)}@append_menu_items_add_volume", "context:Load...", "context:Change type",
+desktop = ["context:{_(item.first)}@append_menu_items_add_volume", "context:Load...", "context:Change Type",
            "context:{info.label}@append_menu_item_change_type", "kb:Select a part"]
 evidence = ["abi:orca_plater_volume_add_shape", "abi:orca_plater_volume_add_file",
             "abi:orca_plater_volume_set_type", "abi:orca_plater_volume_delete",
@@ -277,7 +277,7 @@ id = "plate.handy-models"
 area = "plate"
 title = "Handy models (bundled test models)"
 status = "done"
-desktop = ["context:Add Handy models", "context:{_(model.label)}@append_submenu_add_handy_model", "format:FT_GALLERY"]
+desktop = ["context:Add Handy models", "context:{_(models[i].label)}@append_submenu_add_handy_model", "format:FT_GALLERY"]
 evidence = ["client:HandyModels", 'client:Tolerance Test']
 note = "five generated models: calibration cube, cylinder, bridge strip, Calibration Pyramid 20mm and the Tolerance Test 0.3-0.7 (peg row + ring-gauge row on a 25x25x5 plate) - desktop's Draco-encoded gallery stays deferred with DRC; the tolerance part is desktop's gallery equivalent"
 
@@ -286,7 +286,7 @@ id = "plate.height-range"
 area = "plate"
 title = "Height range modifiers (layer config ranges)"
 status = "done"
-desktop = ["context:Height range Modifier"]
+desktop = ["context:Height Range Modifier"]
 evidence = ["abi:orca_plater_object_set_height_ranges", "client:HeightRangesSheet"]
 work = "Bridge + UI"
 note = "ABI v39: replace-style layer_config_ranges with overlap/ascending validation, read-back and undo contract-tested; Height ranges sheet edits z-ranges with layer heights"
@@ -342,7 +342,7 @@ id = "plate.instance-to-object"
 area = "plate"
 title = "Set instance as an individual object"
 status = "done"
-desktop = ["context:Set as an individual object"]
+desktop = ["context:Set as An Individual Object"]
 evidence = ["abi:orca_plater_instance_to_object", 'client:func separateInstance\(']
 [[feature]]
 id = "plate.fill-bed"
@@ -408,7 +408,7 @@ id = "plate.subdivide"
 area = "plate"
 title = "Subdivide (smooth) mesh"
 status = "done"
-desktop = ["context:Subdivision mesh"]
+desktop = ["context:Subdivision mesh (Lost color)"]
 evidence = ["abi:orca_plater_volume_subdivide", "tests:orca_plater_volume_subdivide",
             'client:func subdivideSelected']
 note = "ABI v40: TriangleMeshDeal::smooth_triangle_mesh (igl Loop subdivision, 4x faces) in the closure; typed rejection past 1M faces (desktop warns, OrcaPad protects the device); paint annotations cleared; one undo step 'Subdivide' with x4 confirmation"
@@ -493,7 +493,7 @@ id = "plate.fix-model"
 area = "plate"
 title = "Fix model (mesh repair)"
 status = "deferred"
-desktop = ["context:Fix model"]
+desktop = ["context:Fix All", "context:Fix All Plates", "context:Fix Model"]
 work = "Closure"
 reason = "uses the CGAL repair closure deferred with mesh boolean (user, 2026-10-07)"
 
@@ -503,7 +503,7 @@ area = "plate"
 title = "Support painting"
 status = "partial"
 desktop = ["gizmo:FdmSupports", "kb:Support/Color Painting: adjust pen radius",
-           "kb:Support/Color Painting: adjust section position", "pref:Keep painted feature after mesh change"]
+           "pref:Keep painted feature after mesh change"]
 evidence = ["abi:orca_plater_volume_paint_sphere", "abi:orca_plater_volume_paint",
             "client:struct PaintPanel", "client:case .paint"]
 work = "Bridge + UI"
@@ -544,7 +544,7 @@ id = "plate.sla"
 area = "plate"
 title = "SLA support points / SLA archives"
 status = "na"
-desktop = ["kb:Gizmo SLA support points", "dialog:SlaGizmoHelpDialog", "dialog:SLAImportDialog", "format:FT_SL1"]
+desktop = ["dialog:SLAImportDialog", "format:FT_SL1"]
 reason = "SLA remnants; OrcaSlicer ships FFF only"
 
 [[feature]]
@@ -581,7 +581,7 @@ id = "plate.camera-gestures"
 area = "plate"
 title = "Camera orbit / pan / zoom"
 status = "done"
-desktop = ["kb:Zoom View", "kb:{key Left mouse button}", "kb:{key Middle mouse button}", "kb:{key Right mouse button}"]
+desktop = ["kb:Zoom View", "kb:{mouse left_mouse_drag_action}", "kb:{mouse middle_mouse_drag_action}", "kb:{mouse right_mouse_drag_action}"]
 evidence = ["client:UIPinchGestureRecognizer", "client:UIPanGestureRecognizer", "client:final class OrbitCamera"]
 note = "touch: one-finger orbit, two-finger pan, pinch zoom"
 
@@ -656,18 +656,18 @@ status = "partial"
 evidence = ['client:keyboardShortcut\("z"', 'client:keyboardShortcut\("c"']
 gap = "undo / redo (\u2318Z, \u21e7\u2318Z) and copy / paste (\u2318C, \u2318V) so far"
 desktop = ["kb:Arrange all objects", "kb:Arrange objects on selected plates",
-           "kb:Auto orients all objects on the active plate.",
-           "kb:Auto orients selected objects or all objects. If there are selected objects, it just orients the selected ones. Otherwise, it will orient all objects in the current project.",
+           "kb:Auto orient all objects on current plate",
+           "kb:Auto orient all/selected objects",
            "kb:Camera Angle - Left side", "kb:Camera Angle - Right side", "kb:Camera view - Behind",
            "kb:Camera view - Bottom", "kb:Camera view - Default", "kb:Camera view - Front", "kb:Camera view - Top",
-           "kb:Clone selected", "kb:Delete all", "kb:Delete objects, parts, modifiers", "kb:Deselect all",
+           "kb:Clone Selected", "kb:Delete All", "kb:Deselect All",
            "kb:Gizmo assemble", "kb:Gizmo brim ears", "kb:Gizmo cut", "kb:Gizmo FDM paint-on fuzzy skin",
            "kb:Gizmo FDM paint-on seam", "kb:Gizmo measure", "kb:Gizmo mesh boolean", "kb:Gizmo move",
            "kb:Gizmo place face on bed", "kb:Gizmo rotate", "kb:Gizmo scale", "kb:Gizmo text emboss/engrave",
-           "kb:Keyboard 1-9: set filament for object/part", "kb:Move selection 10 mm in negative X direction",
-           "kb:Move selection 10 mm in negative Y direction", "kb:Move selection 10 mm in positive X direction",
-           "kb:Move selection 10 mm in positive Y direction", "kb:Move: press to snap by 1mm",
-           "kb:Movement in camera space", "kb:Movement step set to 1 mm", "kb:Redo", "kb:Undo",
+           "kb:Keyboard 1-9: set filament for object/part", "kb:Move selection 10mm in negative X direction",
+           "kb:Move selection 10mm in negative Y direction", "kb:Move selection 10mm in positive X direction",
+           "kb:Move selection 10mm in positive Y direction", "kb:Move: press to snap by 1mm",
+           "kb:Movement in camera space", "kb:Movement step set to 1mm", "kb:Redo", "kb:Undo",
            "kb:Select all objects", "kb:Select the object/part and press space to change the name",
            "kb:Set extruder number for the objects and parts", "kb:Toggle printable for object/part",
            "kb:Zoom in", "kb:Zoom out"]
@@ -975,7 +975,7 @@ id = "preview.color-print"
 area = "preview"
 title = "Per-layer filament (color) change + ColorPrint scheme"
 status = "partial"
-desktop = ["view:ColorPrint", "slider:Change Filament", "slider:Filament", "slider:Delete Filament Change",
+desktop = ["view:ColorPrint", "slider:Change Filament", "slider:Delete Filament Change",
            "option:ColorChanges"]
 evidence = ["abi:orca_plater_custom_gcode_add", "client:struct CustomGcodeSheet",
             "client:case .colorChange", "client:case colorPrint",
@@ -1002,7 +1002,7 @@ id = "preview.jump-to-layer"
 area = "preview"
 title = "Jump to layer"
 status = "done"
-desktop = ["slider:Jump to Layer"]
+desktop = ["slider:Jump to layer"]
 evidence = ['client:func jumpToLayer\(']
 work = "UI"
 
@@ -1299,19 +1299,18 @@ id = "device.bambu"
 area = "device"
 title = "Bambu cloud / LAN monitor, AMS, device management"
 status = "na"
-desktop = ["dialog:AMSMaterialsSetting", "dialog:AMSSetting", "dialog:AmsReplaceMaterialDialog",
+desktop = ["dialog:AMSDryCtrWin", "dialog:AMSMaterialsSetting", "dialog:AMSSetting", "dialog:AmsReplaceMaterialDialog",
            "dialog:BindMachineDialog", "dialog:UnBindMachineDialog", "dialog:PingCodeBindDialog",
            "dialog:ConnectPrinterDialog", "dialog:InputIpAddressDialog", "dialog:DeviceErrorDialog",
            "dialog:PrintErrorDialog", "dialog:SelectMachineDialog", "dialog:SendToPrinterDialog",
            "dialog:SendMultiMachinePage", "dialog:MultiMachinePickPage", "dialog:PrinterPartsDialog",
            "dialog:PrintOptionsDialog", "dialog:SafetyOptionsDialog", "dialog:ThermalPreconditioningDialog",
            "dialog:ExtrusionCalibration", "dialog:FanControlPopupNew", "dialog:EditDevNameDialog",
-           "dialog:NetworkPluginDownloadDialog", "dialog:NetworkPluginRestartDialog", "dialog:DownPluginFrame",
-           "dialog:UpdatePluginDialog", "dialog:ZUserLogin", "dialog:PartSkipDialog", "dialog:PartSkipConfirmDialog",
+           "dialog:NetworkPluginDownloadDialog", "dialog:NetworkPluginRestartDialog", "dialog:UpdatePluginDialog", "dialog:ZUserLogin", "dialog:PartSkipDialog", "dialog:PartSkipConfirmDialog",
            "dialog:RecenterDialog", "dialog:SyncAmsInfoDialog", "dialog:ConfirmBeforeSendDialog",
            "dialog:SendFailedConfirm", "dialog:SecondaryCheckDialog", "dialog:NetworkErrorDialog",
            "dialog:AuxiliaryDialog", "dialog:PrivacyUpdateDialog",
-           "pref:Enable Bambu Cloud", "pref:Enable network plug-in", "pref:Network plug-in version",
+           "pref:Enable Bambu Cloud", "pref:Enable Bambu network plug-in", "pref:Network plug-in version",
            "pref:Enable SSL(FTP)", "pref:Enable SSL(MQTT)", "pref:Skip AMS blacklist check", "pref:Login region",
            "pref:Hide login side panel", "pref:Use encrypted file for token storage", "pref:Multi device management",
            "pref:Filament sync mode", "pref:Allow Abnormal Storage", "pref:Stealth mode"]
@@ -1395,7 +1394,7 @@ id = "files.import-zip"
 area = "files"
 title = "Import zip archive"
 status = "done"
-desktop = ["menu:Import Zip Archive", "format:FT_ZIP", "dialog:FileArchiveDialog"]
+desktop = ["menu:Import ZIP Archive", "format:FT_ZIP", "dialog:FileArchiveDialog"]
 evidence = ["client:ZipImport"]
 work = "UI"
 note = "Hand-parsed EOCD/central-directory + Apple Compression raw-DEFLATE (methods 0/8, typed rejections for ZIP64/encryption/others, zip-slip + bomb guards); every model inside imports through the multi-import path"
@@ -1453,7 +1452,7 @@ area = "app"
 title = "Preferences screen"
 status = "done"
 evidence = ['client:struct PreferencesScreen']
-desktop = ["menu:Preferences", "dialog:PreferencesDialog", "pref:Units", "pref:Default page", "pref:Load behaviour",
+desktop = ["menu:Preferences", "dialog:PreferencesDialog", "pref:Units", "pref:Default page", "pref:Load behavior",
            "pref:Don't warn when loading 3MF with modified G-code", "pref:Store full source file paths in projects",
            "pref:Show shared profiles notification", "pref:Unsaved projects", "pref:Unsaved presets",
            "pref:Synchronizing printer preset", "pref:Show unsupported presets", "pref:Group user filament presets",
@@ -1466,7 +1465,7 @@ id = "app.appearance"
 area = "app"
 title = "Light / dark appearance"
 status = "partial"
-desktop = ["pref:Enable dark mode"]
+desktop = ["pref:Enable dark Mode"]
 evidence = ['client:preferredColorScheme\(\.dark\)']
 gap = "dark only"
 work = "UI"
@@ -1503,7 +1502,7 @@ evidence = ['client:keyboardShortcut']
 desktop = ["menu:Keyboard Shortcuts", "dialog:KBShortcutsDialog", "kb:New Project", "kb:Open Project",
            "kb:Save Project", "kb:Save Project as", "kb:Import geometry data from STL/STEP/3MF/OBJ/AMF files",
            "kb:Export plate sliced file", "kb:Slice plate", "kb:Print plate", "kb:Cut", "kb:Copy to clipboard",
-           "kb:Paste from clipboard", "kb:Preferences", "kb:Switch table page", "kb:Delete selected",
+           "kb:Paste from clipboard", "kb:Preferences", "kb:Switch to the next tab", "kb:Delete Selected",
            "kb:Show keyboard shortcuts list", "kb:Switch between Prepare/Preview", "kb:Collapse/Expand the sidebar"]
 note = "global shortcuts: new/open/save/save-as project, import, export G-code, slice, undo/redo, copy/paste, delete, select-all, preferences, shortcuts help (the desktop KBShortcutsDialog equivalents mapped to the touch app's existing actions)"
 
@@ -1542,7 +1541,7 @@ id = "app.3dconnexion"
 area = "app"
 title = "3Dconnexion devices"
 status = "na"
-desktop = ["kb:Show/Hide 3Dconnexion devices settings dialog"]
+desktop = ["menu:Show 3Dconnexion Settings", "kb:Show/Hide 3Dconnexion devices settings dialog"]
 reason = "no 3Dconnexion support on iOS"
 
 [[feature]]
@@ -1570,8 +1569,7 @@ id = "app.model-mall"
 area = "app"
 title = "MakerWorld model mall, publish and rating"
 status = "na"
-desktop = ["menu:Upload Models", "menu:Download Models", "dialog:ModelMallDialog", "dialog:PublishDialog",
-           "dialog:ScoreDialog"]
+desktop = ["dialog:PublishSettingsDialog", "kb:Publish 3MF", "menu:Publish 3MF", "menu:Upload Models", "menu:Download Models", "dialog:ModelMallDialog", "dialog:ScoreDialog"]
 reason = "Bambu MakerWorld web services behind the proprietary plug-in"
 
 [[feature]]
@@ -1587,8 +1585,7 @@ id = "app.troubleshoot"
 area = "app"
 title = "Troubleshoot center / system info / config folder"
 status = "na"
-desktop = ["menu:Troubleshoot Center", "dialog:TroubleshootDialog", "dialog:SysInfoDialog",
-           "menu:Show Configuration Folder", "dialog:SourceViewDialog"]
+desktop = ["menu:Troubleshoot Center", "dialog:TroubleshootDialog", "menu:Show Configuration Folder", "dialog:SourceViewDialog"]
 reason = "desktop diagnostics; on iOS logs go to os_log and user data is visible in Files"
 
 [[feature]]
@@ -1599,3 +1596,144 @@ status = "na"
 desktop = ["dialog:MessageDialog", "dialog:RichMessageDialog", "dialog:InfoDialog", "dialog:WarningDialog",
            "dialog:ErrorDialog", "dialog:MultiChoiceDialog", "dialog:SingleChoiceDialog"]
 reason = "dialog infrastructure; OrcaPad uses native SwiftUI alerts and sheets"
+
+# =========================================================================
+# Added by the OrcaSlicer 2.5.3 re-baseline (2026-12-14)
+# =========================================================================
+
+[[feature]]
+id = "prepare.filament-migration"
+area = "prepare"
+title = "Migrate filament presets (OrcaSlicer 2.5 profile restructure)"
+status = "done"
+desktop = ["menu:Migrate Filament Presets"]
+evidence = ["abi:orca_presets_legacy_filaments", "abi:orca_presets_migrate_legacy_filaments", 'client:func migrateLegacyFilaments\(']
+note = "launch prompt with desktop's wording and File > Migrate Filament Presets (ABI v43)"
+
+[[feature]]
+id = "plate.align-distribute"
+area = "plate"
+title = "Align / distribute objects"
+status = "missing"
+desktop = ["context:Align/Distribute", "context:{item.label}@append_menu_item_align_distribute"]
+work = "Bridge+UI"
+priority = 60
+
+[[feature]]
+id = "plate.precise-seam"
+area = "plate"
+title = "Precise seam type per object"
+status = "missing"
+desktop = ["context:Precise Seam Type", "context:{label}@append_menu_item_precise_seam_submenu"]
+work = "Bridge+UI"
+priority = 61
+
+[[feature]]
+id = "plate.color-decompose"
+area = "plate"
+title = "Decompose color (mixed-color recipes)"
+status = "missing"
+desktop = ["context:Decompose Color", "dialog:ColorDecomposeDialog", "dialog:MixedFilamentDialog"]
+work = "Bridge+UI"
+priority = 62
+
+[[feature]]
+id = "plate.texture-displacement"
+area = "plate"
+title = "Texture displacement painting"
+status = "missing"
+desktop = ["dialog:TextureImportDialog", "dialog:TextureProjectorFrame", "gizmo:TextureDisplacement", 
+           "kb:Gizmo texture displacement painting"]
+work = "Closure+Bridge+UI"
+priority = 63
+note = "the engine side is compiled, but png decoding and UV unwrap are not ported (loud adapters)"
+
+[[feature]]
+id = "plate.cad-workspace"
+area = "plate"
+title = "CAD workspace (experimental sketch / design tab)"
+status = "deferred"
+desktop = ["dialog:DesignTextDialog", "kb:Go to the Design tab", "pref:Auto-close sketch loops", 
+           "pref:CAD feature (experimental)", "pref:Draw mate connectors as a face"]
+work = "Closure+Bridge+UI"
+reason = "AGENTS.md: CAD editing stays deferred"
+
+[[feature]]
+id = "app.plugins"
+area = "app"
+title = "Plugins (Python plugin pages and picker)"
+status = "deferred"
+desktop = ["dialog:PluginPickerDialog", "menu:Plugins", "pref:Visible plugin pages"]
+work = "Closure+Bridge+UI"
+reason = "the desktop plugin runtime (Python) is not part of the engine closure"
+
+[[feature]]
+id = "device.host-ultimaker"
+area = "device"
+title = "UltiMaker host"
+status = "missing"
+desktop = ["host:htUltiMaker"]
+work = "Client-reimpl"
+priority = 64
+
+[[feature]]
+id = "plate.context-menu-2-5"
+area = "plate"
+title = "Right-click menu entries added in OrcaSlicer 2.5 (not yet triaged)"
+status = "missing"
+desktop = ["context:All Plates", "context:Instances", "context:Modify", "context:More", "context:Order By", 
+           "context:Transform", "context:{entry.second}@create_plate_menu"]
+work = "UI"
+priority = 70
+note = "submenu groups (Instances, Modify, Transform, More), Order By and the plate menu; each still needs mapping to an OrcaPad action or a decision"
+
+[[feature]]
+id = "app.keyboard-2-5"
+area = "app"
+title = "Hardware-keyboard shortcuts added in OrcaSlicer 2.5 (not yet triaged)"
+status = "missing"
+desktop = ["kb:Add instance", "kb:Auto Drop", "kb:Camera view - Current plate", "kb:Circle", "kb:Fill", 
+           "kb:Gap Fill", "kb:Gizmo FDM paint-on supports", "kb:Gizmo multi-material painting", 
+           "kb:Go to the Calibration tab", "kb:Go to the Device tab", "kb:Go to the Home tab", 
+           "kb:Go to the Multi-device tab", "kb:Go to the Prepare tab", "kb:Go to the Preview tab", 
+           "kb:Go to the Project tab", "kb:Height Range", "kb:Jump to layer", "kb:Move section plane", 
+           "kb:Open the Speed Dial", "kb:Pin or unpin the selected action", "kb:Print host upload queue", 
+           "kb:Quit", "kb:Reload from disk", "kb:Reload the device page", "kb:Remove instance", 
+           "kb:Rotate selection 45 degrees clockwise", "kb:Rotate selection 45 degrees counterclockwise", 
+           "kb:Run favorite 1 to 10", "kb:Scroll slider 5x faster", "kb:Search", 
+           "kb:Select all objects on all plates", "kb:Show all collision volumes", 
+           "kb:Show object labels in 3D scene.", "kb:Show raw G-code (belt only)", "kb:Show/Hide wireframe", 
+           "kb:Sphere", "kb:Switch to the next main tab", "kb:Switch to the previous tab", "kb:Triangle"]
+work = "UI"
+priority = 71
+note = "the 2.5 rebindable shortcut table: tab switching, speed dial, paint tools, view toggles and others not present in 2.4"
+
+[[feature]]
+id = "app.preferences-2-5"
+area = "app"
+title = "Preferences and menu items added in OrcaSlicer 2.5 (not yet triaged)"
+status = "missing"
+desktop = ["menu:Benchmark 3D Scene", "menu:Open Speed Dial", "menu:Show IDEX/IQEX Toolhead", 
+           "menu:Show all collision volumes", "pref:3D scene benchmark", "pref:Default view type", 
+           "pref:Dim lower layers", "pref:Dimmed layer brightness", "pref:Enable in Preview", 
+           "pref:Export statistics with G-code", "pref:Glossy toolpaths", "pref:Keyboard shortcuts", 
+           "pref:Open the Speed Dial from the keyboard", "pref:Recent actions", 
+           "pref:Remember last print action", "pref:Render on the discrete GPU", 
+           "pref:Reuse the 3D scene while idle", "pref:Show options when adding a primitive", 
+           "pref:Show render timings", "pref:Skip unchanged frames", "pref:Translucent filaments", 
+           "pref:Use printer agents instead of print hosts"]
+work = "UI"
+priority = 72
+note = "render options, speed dial, shortcut rebinding, primitive size options, printer agents and others"
+
+[[feature]]
+id = "app.dialogs-2-5"
+area = "app"
+title = "Dialogs added in OrcaSlicer 2.5 (not yet triaged)"
+status = "missing"
+desktop = ["dialog:FeedDirectionDialog", "dialog:FilamentWarningDialog", "dialog:ManualNozzleCountDialog", 
+           "dialog:MultiNozzleSyncDialog", "dialog:PrimitiveSizeDialog", "dialog:PurgeModeDialog", 
+           "dialog:ReselectMachineDialog", "dialog:ShortcutCaptureDialog"]
+work = "UI"
+priority = 73
+note = "multi-nozzle, purge mode, belt feed direction, shortcut capture and other 2.5 dialogs"

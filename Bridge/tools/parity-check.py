@@ -419,9 +419,10 @@ def extract_toolbars() -> list[DesktopItem]:
 
 
 _MENU_CALL = re.compile(
-    r"\b(append_menu_item|append_menu_check_item|append_menu_radio_item|append_submenu|AppendSubMenu)\s*\("
+    r"\b(append_menu_item|append_menu_check_item|append_menu_radio_item|append_shortcut_item|append_submenu|AppendSubMenu)\s*\("
     r"|(?:->|\.)(Append)\s*\(\s*wxID_ANY\s*,")
-_LABEL_INDEX = {"append_submenu": 3, "AppendSubMenu": 1, "Append": 1}
+# OrcaSlicer 2.5: append_shortcut_item(menu, Shortcut::X, is_global, label, ...)
+_LABEL_INDEX = {"append_submenu": 3, "AppendSubMenu": 1, "Append": 1, "append_shortcut_item": 3}
 _FUNCTION_START = re.compile(
     r"^(?![ \t#])(?:[\w:<>,*&~]+[ \t*&]+)*(?:\w+::)*(~?\w+)\s*\([^;{]*\)\s*(?:const\s*)?(?:override\s*)?\{",
     re.MULTILINE)
@@ -464,28 +465,42 @@ def extract_context_menus() -> list[DesktopItem]:
 
 
 def extract_shortcuts() -> list[DesktopItem]:
+    # OrcaSlicer 2.5: the rebindable shortcuts are one table
+    # (Shortcuts.cpp shortcut_table: SHORTCUT / REPEATING / STEPPING rows
+    # named by their third argument); the fixed keys and mouse actions are
+    # the `fixed(Section, {keys}, L("..."))` rows of
+    # KBShortcutsDialog::fill_pages.
+    items: list[DesktopItem] = []
+    rel = "src/slic3r/GUI/Shortcuts.cpp"
+    text = preprocess(_read(rel))
+    table = re.search(r"\bshortcut_table\s*=\s*\{", text)
+    if table is None:
+        raise ExtractError("function anchor not found: shortcut_table")
+    end = balanced_end(text, table.end() - 1)
+    pairs = []
+    for m in re.finditer(r"\b(?:SHORTCUT|REPEATING|STEPPING)\s*\(", text[table.end():end]):
+        offset = table.end() + m.start()
+        args = split_args(text, text.index("(", offset))
+        if len(args) >= 3:
+            pairs.append((label_of(args[2]), line_of(text, offset)))
+    items += _items("kb", rel, pairs)
+
     rel = "src/slic3r/GUI/KBShortcutsDialog.cpp"
     text = preprocess(_read(rel))
-    body, start = function_body(text, r"void\s+KBShortcutsDialog::fill_shortcuts\s*\(")
+    body, start = function_body(text, r"void\s+KBShortcutsDialog::fill_pages\s*\(")
     pairs = []
-    for table in re.finditer(r"\bShortcuts\s+\w+\s*=\s*\{", body):
-        brace = table.end() - 1
-        end = balanced_end(body, brace)
-        i = brace + 1
-        while i < end:
-            if body[i] == "{":
-                row_end = balanced_end(body, i)
-                row = body[i + 1:row_end]
-                parts = split_args("(" + row + ")", 0)
-                if len(parts) == 2:
-                    desc = parts[1]
-                    label = label_of(desc) if _LABEL_CALL.search(desc) else "{key " + label_of(parts[0]) + "}"
-                    pairs.append((label, line_of(text, start + i)))
-                i = row_end + 1
-                continue
-            end_literal = _literal_end(body, i) if body[i] in "\"'" else None
-            i = end_literal if end_literal is not None else i + 1
-    return _items("kb", rel, pairs)
+    for m in re.finditer(r"\bfixed\s*\(\s*Section::", body):
+        args = split_args(body, body.index("(", m.start()))
+        if len(args) >= 3:
+            pairs.append((label_of(args[-1]), line_of(text, start + m.start())))
+    # mouse(Section, button, "preference"): a configurable mouse action, named
+    # by the preference that maps it
+    for m in re.finditer(r"\bmouse\s*\(\s*Section::", body):
+        args = split_args(body, body.index("(", m.start()))
+        if len(args) >= 3:
+            pairs.append(("{mouse " + label_of(args[-1]) + "}", line_of(text, start + m.start())))
+    items += _items("kb", rel, pairs)
+    return items
 
 
 def extract_slider() -> list[DesktopItem]:
@@ -504,7 +519,7 @@ def extract_plate_icons() -> list[DesktopItem]:
     body, start = function_body(text, r"void\s+PartPlate::render_icons\s*\(")
     pairs = [
         (normalize_label(_unescape(m.group(1))), line_of(text, start + m.start()))
-        for m in re.finditer(r"\bshow_tooltip\s*\(\s*_u8L\(\s*" + _STRING, body)
+        for m in re.finditer(r"\b(?:show_tooltip|set_hover_tooltip)\s*\(\s*_u8L\(\s*" + _STRING, body)
     ]
     return _items("plate", rel, pairs)
 
@@ -600,7 +615,7 @@ EXTRACTORS = [
     Surface("toolbar", "Canvas toolbars", "GLCanvas3D.cpp _init_*toolbar", extract_toolbars, 8),
     Surface("menu", "Menu bar", "MainFrame.cpp", extract_menus, 60),
     Surface("context", "Right-click menus", "GUI_Factories.cpp", extract_context_menus, 40),
-    Surface("kb", "Keyboard/mouse actions", "KBShortcutsDialog.cpp", extract_shortcuts, 40),
+    Surface("kb", "Keyboard/mouse actions", "Shortcuts.cpp table + KBShortcutsDialog.cpp", extract_shortcuts, 40),
     Surface("slider", "Layer slider menu", "IMSlider.cpp", extract_slider, 6),
     Surface("plate", "Plate icons", "PartPlate.cpp render_icons", extract_plate_icons, 5),
     Surface("view", "Preview color schemes", "libvgcode Types.hpp EViewType", extract_view_types, 12),

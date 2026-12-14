@@ -77,12 +77,7 @@ jobs:
         env:
           ORCAPAD_XCFRAMEWORK: none
         run: ./Bridge/tools/architecture-audit.sh
-      # The parity ledger is strict on main. On dev/** branches it reports
-      # without blocking the build: an engine bump moves the desktop GUI
-      # sources the ledger is extracted from, and the ledger is re-baselined
-      # before that branch merges.
       - name: Parity check
-        continue-on-error: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
         run: python3 Bridge/tools/parity-check.py --check
 
   engine-slice:
