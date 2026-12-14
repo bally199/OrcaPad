@@ -68,7 +68,11 @@ jobs:
           fi
           git -C upstream/orcaslicer fetch --depth=1 origin "refs/tags/$tag:refs/tags/$tag"
           git -C upstream/orcaslicer describe --tags
+      # The engine archive is built later in this run; its header and
+      # member checks run on the built archive in the engine job.
       - name: Architecture audit
+        env:
+          ORCAPAD_XCFRAMEWORK: none
         run: ./Bridge/tools/architecture-audit.sh
       # The parity ledger is strict on main. On dev/** branches it reports
       # without blocking the build: an engine bump moves the desktop GUI
@@ -178,9 +182,28 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # The archive checks of the architecture audit, on the archive this run
+  # built (Linux binutils reads the Darwin archive, as the audit always has).
+  archive-audit:
+    name: Audit the built archive
+    needs: engine
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Collect the xcframework
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: engine-xcframework
+          path: engine-out/OrcaBridgeCore.xcframework
+      - name: Header and member checks
+        run: ./Bridge/tools/architecture-audit.sh --archive-only "$PWD/engine-out/OrcaBridgeCore.xcframework"
+
   sideload:
     name: Unsigned IPA
-    needs: [verify, engine]
+    needs: [verify, engine, archive-audit]
     runs-on: ${{ vars.MACOS_RUNNER || 'macos-latest' }}
     timeout-minutes: 90
     permissions:

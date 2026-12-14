@@ -20,31 +20,66 @@ else
     report FAIL "upstream/orcaslicer has local modifications"
 fi
 
-# 2. Packaged C ABI header is byte-identical to the source header.
-if cmp -s "$ROOT/Bridge/engine-cxx/orca_bridge.h" \
-          "$ROOT/Prebuilt/OrcaBridgeCore.xcframework/ios-arm64/Headers/orca_bridge.h"; then
-    report PASS "packaged orca_bridge.h matches source"
-else
-    report FAIL "packaged orca_bridge.h differs from source — rebuild the archive"
+# 2-3. The engine archive: the committed Prebuilt/ one by default. A fork
+#      that builds the engine in CI points ORCAPAD_XCFRAMEWORK at the archive
+#      it just built (`--archive-only` runs only these checks there), and
+#      passes `none` where no archive exists yet.
+audit_archive() {
+    local xcframework="$1"
+    # 2. Packaged C ABI header is byte-identical to the source header.
+    if cmp -s "$ROOT/Bridge/engine-cxx/orca_bridge.h" \
+              "$xcframework/ios-arm64/Headers/orca_bridge.h"; then
+        report PASS "packaged orca_bridge.h matches source"
+    else
+        report FAIL "packaged orca_bridge.h differs from source — rebuild the archive"
+    fi
+
+    # 3. Archive has no duplicate or stale members, and carries the Darwin
+    #    symbol index (__.SYMDEF) Apple's linker requires; an index-less
+    #    archive links with lld but fails with ld ("archive has no table of
+    #    contents").
+    local archive="$xcframework/ios-arm64/libOrcaBridgeCore.a"
+    local members objects total unique
+    members=$(ar t "$archive")
+    objects=$(grep -v '^__\.SYMDEF' <<<"$members")
+    total=$(wc -l <<<"$objects")
+    unique=$(sort -u <<<"$objects" | wc -l)
+    if [ "$total" -eq "$unique" ] && [ "$total" -ge 250 ]; then
+        report PASS "archive: $((total)) members, $((unique)) unique"
+    else
+        report FAIL "archive: $((total)) members, $((unique)) unique (duplicates or shrinkage)"
+    fi
+    # The index is the archive's first member. Its name is read from the
+    # file itself (BSD extended name "#1/<len>": the name follows the 60-byte
+    # member header): GNU ar lists an llvm-ar index member but hides the one
+    # Apple's libtool writes.
+    local first_header first_name
+    first_header=$(head -c 24 "$archive" | tail -c 16)
+    if [[ "$first_header" == "#1/"* ]]; then
+        first_name=$(head -c 77 "$archive" | tail -c 9)
+    else
+        first_name="${first_header:0:9}"
+    fi
+    if [[ "$first_name" == "__.SYMDEF" ]]; then
+        report PASS "archive carries a Darwin symbol index"
+    else
+        report FAIL "archive has no symbol index; rebuild with Bridge/build-core.sh"
+    fi
+}
+
+if [ "${1:-}" = --archive-only ]; then
+    [ -n "${2:-}" ] || { echo "usage: $0 --archive-only <xcframework>" >&2; exit 2; }
+    audit_archive "$2"
+    echo
+    if [ "$failures" -eq 0 ]; then echo "archive audit: PASS"; exit 0; fi
+    echo "archive audit: $failures FAILURE(S)"; exit 1
 fi
 
-# 3. Archive has no duplicate or stale members, and carries the Darwin symbol
-#    index (__.SYMDEF) Apple's linker requires; an index-less archive links
-#    with lld but fails with ld ("archive has no table of contents").
-archive="$ROOT/Prebuilt/OrcaBridgeCore.xcframework/ios-arm64/libOrcaBridgeCore.a"
-members=$(ar t "$archive")
-objects=$(grep -v '^__\.SYMDEF' <<<"$members")
-total=$(wc -l <<<"$objects")
-unique=$(sort -u <<<"$objects" | wc -l)
-if [ "$total" -eq "$unique" ] && [ "$total" -ge 250 ]; then
-    report PASS "archive: $total members, $unique unique"
+XCFRAMEWORK="${ORCAPAD_XCFRAMEWORK:-$ROOT/Prebuilt/OrcaBridgeCore.xcframework}"
+if [ "$XCFRAMEWORK" = none ]; then
+    report SKIP "engine archive checks (no archive here; run --archive-only on the built one)"
 else
-    report FAIL "archive: $total members, $unique unique (duplicates or shrinkage)"
-fi
-if [[ "$(head -1 <<<"$members")" == __.SYMDEF* ]]; then
-    report PASS "archive carries a Darwin symbol index"
-else
-    report FAIL "archive has no symbol index; rebuild with Bridge/build-core.sh"
+    audit_archive "$XCFRAMEWORK"
 fi
 
 # 4. Raw C ABI use is confined to Sources/OrcaBridge.

@@ -919,6 +919,83 @@ orca_result orca_presets_resolved_config(orca_presets *presets,
     });
 }
 
+orca_result orca_engine_set_resources_dir(const char *path) {
+    constexpr const char *operation = "orca_engine_set_resources_dir";
+    if (!path || !path[0])
+        return orcapad_fail(ORCA_STATUS_INVALID_ARGUMENT, operation,
+                            "resources directory path is empty");
+    return orcapad_guard(operation, [&]() -> orca_result {
+        Slic3r::set_resources_dir(path);
+        return orcapad_ok();
+    });
+}
+
+orca_result orca_presets_legacy_filaments(orca_presets *presets,
+                                          orca_owned_string *out_json) {
+    constexpr const char *operation = "orca_presets_legacy_filaments";
+    if (out_json) *out_json = orcapad_empty_string();
+    if (!presets)
+        return orcapad_fail(ORCA_STATUS_INVALID_HANDLE, operation,
+                            "presets handle is null");
+    if (!out_json)
+        return orcapad_fail(ORCA_STATUS_INVALID_ARGUMENT, operation,
+                            "output pointer is null");
+
+    return orcapad_guard(operation, [&]() -> orca_result {
+        nlohmann::json out = nlohmann::json::array();
+        for (const Slic3r::LegacyUserFilamentPreset &legacy :
+             presets->bundle->legacy_user_filament_presets())
+            out.push_back({{"preset", legacy.preset},
+                           {"parent", legacy.parent},
+                           {"printers", legacy.printers}});
+        const std::string serialized = out.dump();
+        if (!orcapad_copy_string(serialized.c_str(), out_json))
+            return orcapad_fail(ORCA_STATUS_OUT_OF_MEMORY, operation,
+                                "could not allocate the preset list");
+        return orcapad_ok();
+    });
+}
+
+orca_result orca_presets_migrate_legacy_filaments(orca_presets *presets,
+                                                  orca_owned_string *out_json) {
+    constexpr const char *operation = "orca_presets_migrate_legacy_filaments";
+    if (out_json) *out_json = orcapad_empty_string();
+    if (!presets)
+        return orcapad_fail(ORCA_STATUS_INVALID_HANDLE, operation,
+                            "presets handle is null");
+    if (!out_json)
+        return orcapad_fail(ORCA_STATUS_INVALID_ARGUMENT, operation,
+                            "output pointer is null");
+
+    return orcapad_guard(operation, [&]() -> orca_result {
+        Slic3r::PresetBundle &bundle = *presets->bundle;
+        // GUI_App::check_legacy_user_filament_presets: the list is taken
+        // fresh, migrated as one batch, then compatibility is recomputed
+        // without changing the selection.
+        const std::vector<Slic3r::LegacyUserFilamentPreset> legacy =
+            bundle.legacy_user_filament_presets();
+        nlohmann::json out = {{"found", legacy.size()},
+                              {"backup", ""},
+                              {"locked", false},
+                              {"failed", nlohmann::json::array()}};
+        if (!legacy.empty()) {
+            const Slic3r::PresetBundle::LegacyUserFilamentPresetMigration migration =
+                bundle.migrate_legacy_user_filament_presets(legacy);
+            out["backup"] = migration.backup;
+            out["locked"] = migration.locked;
+            out["failed"] = migration.failed;
+            if (!migration.backup.empty() && migration.locked &&
+                migration.failed.size() < legacy.size())
+                bundle.update_compatible(Slic3r::PresetSelectCompatibleType::Never);
+        }
+        const std::string serialized = out.dump();
+        if (!orcapad_copy_string(serialized.c_str(), out_json))
+            return orcapad_fail(ORCA_STATUS_OUT_OF_MEMORY, operation,
+                                "could not allocate the migration result");
+        return orcapad_ok();
+    });
+}
+
 static orca_result orcapad_dump_config(const char *operation,
                                        const Slic3r::DynamicPrintConfig &config,
                                        orca_owned_string *out_json) {

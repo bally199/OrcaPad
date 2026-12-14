@@ -52,6 +52,25 @@ public struct BedTypeState: Equatable, Sendable {
     public let supported: [Int32]
 }
 
+/// Process-wide engine setup.
+public enum EngineRuntime {
+    /// Points the engine at its bundled data files (desktop resources
+    /// directory: `info/legacy_compatible_printers.json` and the nozzle and
+    /// filament tables). Call before the first `EnginePresets.create`.
+    public static func setResourcesDirectory(_ path: String) -> Result<Void, BridgeError> {
+        let operation = "EngineRuntime.setResourcesDirectory"
+        if let error = bridgeABIFailure(operation: operation) {
+            return .failure(error)
+        }
+        if let error = bridgeFailure(operation: operation, call: {
+            path.withCString { orca_engine_set_resources_dir($0) }
+        }) {
+            return .failure(error)
+        }
+        return .success(())
+    }
+}
+
 /// Swift wrapper over the engine's system-preset bundle. Loading walks the
 /// bundled profile tree and is blocking; create it off the main thread.
 public final class EnginePresets: @unchecked Sendable {
@@ -805,6 +824,83 @@ public final class EnginePresets: @unchecked Sendable {
                     .internalInvariant,
                     operation: operation,
                     diagnostic: "config dump is not a JSON object of strings: " +
+                        String(reflecting: error)
+                ))
+            }
+        case .failure(let error):
+            return .failure(error)
+        }
+    }
+
+    // MARK: Filament preset migration (desktop "Migrate Filament Presets", ABI v43)
+
+    /// A user filament preset that no longer shows on printers it was made
+    /// for, after OrcaSlicer 2.5 restructured the system filament presets.
+    public struct LegacyFilamentPreset: Sendable, Equatable, Decodable {
+        public let preset: String
+        /// The system preset it is based on.
+        public let parent: String
+        /// The printers it lost.
+        public let printers: [String]
+    }
+
+    /// The engine's own migration outcome. `backup` empty: the backup failed
+    /// and nothing was written. `locked` false: the user presets folder
+    /// could not be locked and nothing was written. Otherwise `failed` names
+    /// the presets whose files could not be written.
+    public struct LegacyFilamentMigration: Sendable, Equatable, Decodable {
+        public let found: Int
+        public let backup: String
+        public let locked: Bool
+        public let failed: [String]
+    }
+
+    /// The user filament presets a migration would restore printers to;
+    /// empty when there is nothing to migrate.
+    public func legacyFilaments() -> Result<[LegacyFilamentPreset], BridgeError> {
+        let operation = "EnginePresets.legacyFilaments"
+        lock.lock(); defer { lock.unlock() }
+        guard let handle else { return .failure(invalidHandle(operation)) }
+        var owned = orca_owned_string()
+        if let error = bridgeFailure(operation: operation, call: {
+            orca_presets_legacy_filaments(handle, &owned)
+        }) {
+            orca_owned_string_dispose(&owned)
+            return .failure(error)
+        }
+        return decodeOwnedJSON(&owned, as: [LegacyFilamentPreset].self, operation: operation)
+    }
+
+    /// Backs the user presets up, then writes the lost printers back into
+    /// every preset `legacyFilaments()` lists.
+    public func migrateLegacyFilaments() -> Result<LegacyFilamentMigration, BridgeError> {
+        let operation = "EnginePresets.migrateLegacyFilaments"
+        lock.lock(); defer { lock.unlock() }
+        guard let handle else { return .failure(invalidHandle(operation)) }
+        var owned = orca_owned_string()
+        if let error = bridgeFailure(operation: operation, call: {
+            orca_presets_migrate_legacy_filaments(handle, &owned)
+        }) {
+            orca_owned_string_dispose(&owned)
+            return .failure(error)
+        }
+        return decodeOwnedJSON(&owned, as: LegacyFilamentMigration.self, operation: operation)
+    }
+
+    private func decodeOwnedJSON<Value: Decodable>(
+        _ owned: inout orca_owned_string,
+        as type: Value.Type,
+        operation: String
+    ) -> Result<Value, BridgeError> {
+        switch consumeBridgeString(&owned, operation: operation) {
+        case .success(let json):
+            do {
+                return .success(try JSONDecoder().decode(type, from: Data(json.utf8)))
+            } catch {
+                return .failure(.local(
+                    .internalInvariant,
+                    operation: operation,
+                    diagnostic: "\(operation): unexpected Bridge JSON: " +
                         String(reflecting: error)
                 ))
             }

@@ -99,6 +99,48 @@ struct RootView: View {
         } message: {
             Text("A new project removes the objects on the plate. Unsaved changes are lost.")
         }
+        .alert(
+            "Migrate Filament Presets",
+            isPresented: Binding(
+                get: { environment.presets.legacyFilamentPrompt != nil },
+                set: { presented in
+                    if !presented {
+                        environment.presets.dismissLegacyFilamentPrompt(dontRemind: false)
+                    }
+                }
+            ),
+            presenting: environment.presets.legacyFilamentPrompt
+        ) { prompt in
+            Button("Migrate") {
+                Task { await environment.presets.migrateLegacyFilaments() }
+            }
+            if !prompt.byUser {
+                Button("Don't remind me again") {
+                    environment.presets.dismissLegacyFilamentPrompt(dontRemind: true)
+                }
+            }
+            Button("Not now", role: .cancel) {
+                environment.presets.dismissLegacyFilamentPrompt(dontRemind: false)
+            }
+        } message: { prompt in
+            Text(Self.legacyFilamentMessage(prompt))
+        }
+        .alert(
+            "Migrate Filament Presets",
+            isPresented: Binding(
+                get: { environment.presets.legacyFilamentNotice != nil },
+                set: { presented in
+                    if !presented { environment.presets.dismissLegacyFilamentNotice() }
+                }
+            ),
+            presenting: environment.presets.legacyFilamentNotice
+        ) { _ in
+            Button("OK", role: .cancel) {
+                environment.presets.dismissLegacyFilamentNotice()
+            }
+        } message: { notice in
+            Text(notice.message)
+        }
         .overlay(alignment: .topLeading) {
             if showDebugOverlay { statusOverlay }
         }
@@ -347,5 +389,24 @@ struct RootView: View {
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
         .padding(12)
         .allowsHitTesting(false)
+    }
+}
+
+extension RootView {
+    /// Desktop's prompt (GUI_App::check_legacy_user_filament_presets), with
+    /// the menu path OrcaPad uses.
+    static func legacyFilamentMessage(_ prompt: PresetStore.LegacyFilamentPrompt) -> String {
+        var message = "OrcaSlicer 2.5.0 restructured many system filament presets to fix incorrect " +
+            "profiles and prepare for future features. As a result, the presets below no longer " +
+            "show on some printers they were made for. This is a one-time fix.\n\n" +
+            "Add those printers back to your presets now? Your presets are backed up first. " +
+            "You can also do this later from File > Migrate Filament Presets.\n"
+        for legacy in prompt.presets {
+            message += "\n\(legacy.preset) (based on \(legacy.parent))"
+            for printer in legacy.printers {
+                message += "\n    \(printer)"
+            }
+        }
+        return message
     }
 }

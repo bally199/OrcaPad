@@ -276,7 +276,7 @@ static void test_md5_shim() {
 
 static void test_abi_version() {
     CHECK_EQ(orca_bridge_abi_version(), ORCA_BRIDGE_ABI_VERSION);
-    CHECK_EQ(ORCA_BRIDGE_ABI_VERSION, 42);
+    CHECK_EQ(ORCA_BRIDGE_ABI_VERSION, 43);
 }
 
 struct ProgressRecord {
@@ -4711,6 +4711,125 @@ static void test_user_presets(const std::string &data_dir) {
     orca_presets_free(presets);
 }
 
+static std::string read_text_file(const std::string &path) {
+    std::string out;
+    if (FILE *file = fopen(path.c_str(), "rb")) {
+        char buffer[4096];
+        size_t count = 0;
+        while ((count = fread(buffer, 1, sizeof(buffer), file)) > 0) out.append(buffer, count);
+        fclose(file);
+    }
+    return out;
+}
+
+static std::string owned_json(orca_owned_string &owned) {
+    std::string out(owned.data ? owned.data : "");
+    orca_owned_string_dispose(&owned);
+    return out;
+}
+
+// OrcaSlicer 2.5 "Migrate Filament Presets" (ABI v43): a user filament that
+// inherits its printer list from a system preset 2.5 restructured gets the
+// printers it lost written into its own file, after a backup.
+static void test_legacy_filament_migration(const std::string &data_dir) {
+    const std::string file = data_dir + "/user/default/filament/OrcaPad Legacy ABS.json";
+    orca_presets *presets = nullptr;
+    GUARD(g0, orca_presets_new(data_dir.c_str(), &presets));
+    expect_ok(g0, "presets_new");
+
+    orca_owned_string owned;
+    GUARD(n0, orca_presets_legacy_filaments(nullptr, &owned));
+    expect_code(n0, ORCA_STATUS_INVALID_HANDLE, "legacy list null handle");
+    GUARD(n1, orca_presets_legacy_filaments(presets, nullptr));
+    expect_code(n1, ORCA_STATUS_INVALID_ARGUMENT, "legacy list null output");
+    GUARD(n2, orca_engine_set_resources_dir(""));
+    expect_code(n2, ORCA_STATUS_INVALID_ARGUMENT, "empty resources dir");
+
+    // nothing to migrate: the list is empty and a migration writes no backup
+    GUARD(e0, orca_presets_legacy_filaments(presets, &owned));
+    expect_ok(e0, "legacy list (none)");
+    CHECK(owned_json(owned) == "[]");
+    GUARD(e1, orca_presets_migrate_legacy_filaments(presets, &owned));
+    expect_ok(e1, "migrate (none)");
+    {
+        const std::string none = owned_json(owned);
+        CHECK(none.find("\"found\":0") != std::string::npos);
+        CHECK(none.find("\"backup\":\"\"") != std::string::npos);
+    }
+
+    // "Bambu ABS @BBL X1C" listed the P1S in 2.4; 2.5 moved the P1S to a
+    // preset of its own (resources/info/legacy_compatible_printers.json).
+    GUARD(g1, orca_presets_select(presets, "Bambu Lab X1 Carbon 0.4 nozzle",
+                                  "Bambu ABS @BBL X1C", "0.20mm Standard @BBL X1C"));
+    expect_ok(g1, "select X1C ABS");
+    GUARD(g2, orca_presets_set_value(presets, 1, "filament_flow_ratio", "0.93"));
+    expect_ok(g2, "override flow");
+    GUARD(g3, orca_presets_save_user(presets, 1, "OrcaPad Legacy ABS", 0));
+    expect_ok(g3, "save user filament");
+    // the saved file inherits its printers: the shape 2.4 wrote
+    CHECK(!read_text_file(file).empty());
+    CHECK(read_text_file(file).find("compatible_printers") == std::string::npos);
+
+    GUARD(l0, orca_presets_legacy_filaments(presets, &owned));
+    expect_ok(l0, "legacy list");
+    {
+        const std::string listed = owned_json(owned);
+        CHECK(listed.find("\"preset\":\"OrcaPad Legacy ABS\"") != std::string::npos);
+        CHECK(listed.find("\"parent\":\"Bambu ABS @BBL X1C\"") != std::string::npos);
+        CHECK(listed.find("Bambu Lab P1S 0.4 nozzle") != std::string::npos);
+        // printers the preset still has are not listed as lost
+        CHECK(listed.find("Bambu Lab X1 Carbon 0.4 nozzle") == std::string::npos);
+    }
+
+    GUARD(m0, orca_presets_migrate_legacy_filaments(presets, &owned));
+    expect_ok(m0, "migrate");
+    std::string backup;
+    {
+        const std::string migrated = owned_json(owned);
+        CHECK(migrated.find("\"found\":1") != std::string::npos);
+        CHECK(migrated.find("\"locked\":true") != std::string::npos);
+        CHECK(migrated.find("\"failed\":[]") != std::string::npos);
+        const std::string key = "\"backup\":\"";
+        const size_t start = migrated.find(key);
+        CHECK(start != std::string::npos);
+        if (start != std::string::npos) {
+            const size_t end = migrated.find('"', start + key.size());
+            backup = migrated.substr(start + key.size(), end - start - key.size());
+        }
+        struct stat status;
+        CHECK(!backup.empty() && stat(backup.c_str(), &status) == 0 && status.st_size > 0);
+    }
+    // the file now names its printers: the kept ones and the restored ones
+    {
+        const std::string written = read_text_file(file);
+        CHECK(written.find("compatible_printers") != std::string::npos);
+        CHECK(written.find("Bambu Lab P1S 0.4 nozzle") != std::string::npos);
+        CHECK(written.find("Bambu Lab X1 Carbon 0.4 nozzle") != std::string::npos);
+        CHECK(written.find("\"filament_flow_ratio\"") != std::string::npos);
+    }
+    // one-time: nothing is left to migrate, here or in a fresh session
+    GUARD(l1, orca_presets_legacy_filaments(presets, &owned));
+    expect_ok(l1, "legacy list after migrate");
+    CHECK(owned_json(owned) == "[]");
+    orca_presets *fresh = nullptr;
+    GUARD(f0, orca_presets_new(data_dir.c_str(), &fresh));
+    expect_ok(f0, "presets_new fresh");
+    GUARD(f1, orca_presets_legacy_filaments(fresh, &owned));
+    expect_ok(f1, "legacy list fresh");
+    CHECK(owned_json(owned) == "[]");
+    CHECK(listed_with_origin(fresh, 1, "OrcaPad Legacy ABS", ORCA_PRESET_ORIGIN_USER));
+    GUARD(f2, orca_presets_select(fresh, "Bambu Lab X1 Carbon 0.4 nozzle",
+                                  "OrcaPad Legacy ABS", "0.20mm Standard @BBL X1C"));
+    expect_ok(f2, "select migrated filament");
+    CHECK(config_dump(fresh, 1, 0).find("Bambu Lab P1S 0.4 nozzle") != std::string::npos);
+    orca_presets_free(fresh);
+
+    GUARD(d0, orca_presets_delete_user(presets, 1, "OrcaPad Legacy ABS"));
+    expect_ok(d0, "delete migrated filament");
+    if (!backup.empty()) CHECK(unlink(backup.c_str()) == 0);
+    orca_presets_free(presets);
+}
+
 // Physical printers: engine-backed storage, persisted to the data dir,
 // reloaded by fresh sessions.
 static void test_physical_printers(const std::string &data_dir) {
@@ -5293,6 +5412,16 @@ int main() {
     const std::string data_dir = prepare_preset_data_dir(dir);
     fprintf(stderr, "==> contract tests in %s\n", dir.c_str());
 
+    // As the app does at launch: the engine's bundled data files (upstream
+    // resources/info) sit beside the profile tree.
+    {
+        std::string resources = getenv("ORCAPAD_TEST_PROFILES_DIR");
+        while (!resources.empty() && resources.back() == '/') resources.pop_back();
+        resources.erase(resources.find_last_of('/'));
+        GUARD(gr, orca_engine_set_resources_dir(resources.c_str()));
+        expect_ok(gr, "set resources dir");
+    }
+
     test_md5_shim();
     test_abi_version();
     test_document_lifecycle(dir);
@@ -5336,6 +5465,7 @@ int main() {
     test_height_ranges(dir);
     test_project_roundtrip(dir, data_dir);
     test_user_presets(data_dir);
+    test_legacy_filament_migration(data_dir);
     test_physical_printers(data_dir);
     test_arrange_orient(dir, data_dir);
     test_gcode_toolpath(dir);

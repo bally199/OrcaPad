@@ -1064,6 +1064,11 @@ struct PlateTabView: View {
                     .disabled(document.scene?.objects.isEmpty != false)
                     Divider()
                     Button {
+                        Task { await environment.presets.checkLegacyFilaments(byUser: true) }
+                    } label: {
+                        Label("Migrate Filament Presets", systemImage: "arrow.triangle.2.circlepath")
+                    }
+                    Button {
                         aboutPresented = true
                     } label: {
                         Label("About OrcaPad", systemImage: "info.circle")

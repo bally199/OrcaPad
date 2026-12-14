@@ -140,6 +140,23 @@ final class PresetStore {
     private(set) var editedConfigs: [PresetKind: [String: String]] = [:]
     private(set) var systemConfigs: [PresetKind: [String: String]] = [:]
 
+    /// Desktop "Migrate Filament Presets": what the prompt lists.
+    struct LegacyFilamentPrompt: Identifiable, Equatable {
+        let id = UUID()
+        let presets: [EnginePresets.LegacyFilamentPreset]
+        /// Asked for from the File menu; the launch check also offers
+        /// "Don't remind me again".
+        let byUser: Bool
+    }
+    /// The outcome of a check or a migration, shown once.
+    struct LegacyFilamentNotice: Identifiable, Equatable {
+        let id = UUID()
+        let message: String
+    }
+    private(set) var legacyFilamentPrompt: LegacyFilamentPrompt?
+    private(set) var legacyFilamentNotice: LegacyFilamentNotice?
+    private static let legacyFilamentDontRemindKey = "preset.legacyFilamentsDontRemind"
+
     init(status: StatusCenter) {
         self.status = status
         let loaded = PresetStore.loadInstalledSets()
@@ -186,6 +203,9 @@ final class PresetStore {
         let memory = bedTypeMemory
         let result = await BackgroundWork.run(operation: "load presets") {
             let dataDirectory = try EnginePaths.preparePresetDataDirectory()
+            try EngineRuntime.setResourcesDirectory(
+                EnginePaths.bundledResourcesDirectory.path
+            ).get()
             let engine = try EnginePresets.create(
                 dataDir: dataDirectory.path
             ).get()
@@ -201,33 +221,32 @@ final class PresetStore {
             var selected = defaults
             var warning: AppFailure?
             var notice: String?
-            // Only a stored selection that is still listed can be restored.
-            // Anything else is the fresh-install default triple ("Default
+            // The engine decides whether a stored selection still exists: a
+            // system preset renamed by a profile update answers to its old
+            // name, so the names are read back after selecting. Anything it
+            // does not find is the fresh-install default triple ("Default
             // Printer" & co, which are not listed presets) or presets that no
             // longer exist: keep the engine defaults either way.
-            func listed(_ name: String, in entries: [PresetEntry]) -> Bool {
-                entries.contains { $0.name == name }
-            }
-            if stored.isComplete,
-               listed(stored.machine, in: machines),
-               listed(stored.filament, in: filaments),
-               listed(stored.process, in: processes) {
+            if stored.isComplete {
                 do {
                     try engine.select(
                         machine: stored.machine,
                         filament: stored.filament,
                         process: stored.process
                     ).get()
-                    selected = stored
+                    selected = PresetSelection(
+                        machine: try engine.current(kind: .machine).get(),
+                        filament: try engine.current(kind: .filament).get(),
+                        process: try engine.current(kind: .process).get()
+                    )
+                } catch let error as BridgeError where error.status == .notFound {
+                    notice = "stored preset no longer available; using engine defaults"
                 } catch let error as BridgeError
-                    where error.status == .notFound ||
-                        error.status == .invalidConfiguration {
+                    where error.status == .invalidConfiguration {
                     // Explicit recovery for a rejected combination: retain
                     // the engine defaults and report the typed rejection.
                     warning = .bridge(error)
                 }
-            } else if stored.isComplete {
-                notice = "stored preset no longer available; using engine defaults"
             }
             // Compatibility flags are correct for whatever is selected.
             let refreshedProcesses = try engine.entries(kind: .process).get()
@@ -287,8 +306,104 @@ final class PresetStore {
             } else {
                 status.report(.presets, "presets: ready")
             }
+            await checkLegacyFilaments(byUser: false)
         case .failure(let failure):
             phase = .failed(failure)
+            status.report(.presets, failure: failure)
+        }
+    }
+
+    // MARK: Filament preset migration (desktop GUI_App::check_legacy_user_filament_presets)
+
+    /// Looks for user filament presets that lost printers in the OrcaSlicer
+    /// 2.5 profile restructure and offers to migrate them. The launch check
+    /// stays quiet when there is nothing to do or the user asked not to be
+    /// reminded; the File menu check always answers.
+    func checkLegacyFilaments(byUser: Bool) async {
+        guard let engine, isReady else {
+            if byUser {
+                status.report(.presets, "filament preset check blocked: presets are not ready")
+            }
+            return
+        }
+        if !byUser,
+           UserDefaults.standard.bool(forKey: Self.legacyFilamentDontRemindKey) {
+            return
+        }
+        guard legacyFilamentPrompt == nil else { return }
+        let result = await BackgroundWork.run(operation: "check filament presets") {
+            try engine.legacyFilaments().get()
+        }
+        switch result {
+        case .success(let legacy):
+            if !legacy.isEmpty {
+                legacyFilamentPrompt = LegacyFilamentPrompt(presets: legacy, byUser: byUser)
+            } else if byUser {
+                legacyFilamentNotice = LegacyFilamentNotice(
+                    message: "All your filament presets are available on the printers they were made for."
+                )
+            }
+        case .failure(let failure):
+            status.report(.presets, failure: failure)
+        }
+    }
+
+    func dismissLegacyFilamentPrompt(dontRemind: Bool) {
+        if dontRemind {
+            UserDefaults.standard.set(true, forKey: Self.legacyFilamentDontRemindKey)
+        }
+        legacyFilamentPrompt = nil
+    }
+
+    func dismissLegacyFilamentNotice() {
+        legacyFilamentNotice = nil
+    }
+
+    /// Backs the user presets up and writes the lost printers back into the
+    /// listed presets; the outcome messages are desktop's.
+    func migrateLegacyFilaments() async {
+        legacyFilamentPrompt = nil
+        guard let engine, isReady, !isSelecting else {
+            status.report(.presets, "filament preset migration blocked: presets are busy")
+            return
+        }
+        guard !isEngineBusy else {
+            status.report(.presets, "presets: locked while slicing — available again when the slice finishes")
+            return
+        }
+        isSelecting = true
+        defer { isSelecting = false }
+        let result = await BackgroundWork.run(operation: "migrate filament presets") {
+            try engine.migrateLegacyFilaments().get()
+        }
+        switch result {
+        case .success(let migration):
+            let backupName = URL(fileURLWithPath: migration.backup).lastPathComponent
+            let message: String
+            if migration.found == 0 {
+                message = "All your filament presets are available on the printers they were made for."
+            } else if migration.backup.isEmpty {
+                message = "Your presets could not be backed up, so they were not migrated."
+            } else if !migration.locked {
+                message = "The user presets folder could not be locked, so nothing was migrated. " +
+                    "Try again later from File > Migrate Filament Presets."
+            } else if migration.failed.count >= migration.found {
+                message = "Your filament presets could not be migrated. A backup of your presets " +
+                    "was saved in the app's data folder as \(backupName)."
+            } else {
+                _ = await refreshFromEngine()
+                var text = "Your filament presets were migrated. Select them again in the filament " +
+                    "list where you used them.\n\nA backup of your presets was saved in the app's " +
+                    "data folder as \(backupName)."
+                if !migration.failed.isEmpty {
+                    text += "\n\nThese presets could not be migrated:\n" +
+                        migration.failed.joined(separator: "\n")
+                }
+                message = text
+                status.report(.presets, "filament presets migrated")
+            }
+            legacyFilamentNotice = LegacyFilamentNotice(message: message)
+        case .failure(let failure):
             status.report(.presets, failure: failure)
         }
     }

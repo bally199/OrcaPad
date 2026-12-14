@@ -7,7 +7,7 @@ extern "C" {
 #endif
 
 /// Version of the C ABI contract in this header. Callers verify it at runtime.
-#define ORCA_BRIDGE_ABI_VERSION ((uint32_t)42)
+#define ORCA_BRIDGE_ABI_VERSION ((uint32_t)43)
 
 typedef int32_t orca_status_code;
 #define ORCA_STATUS_OK                     ((orca_status_code)0)
@@ -1125,6 +1125,33 @@ orca_result orca_presets_set_bed_type(orca_presets *presets, int32_t bed_type);
 /// caller-owned JSON object of { "key": "serialized value" }.
 orca_result orca_presets_resolved_config(orca_presets *presets,
                                          orca_owned_string *out_json);
+
+/// Process-wide: the directory the engine reads its bundled data files from
+/// (desktop resources_dir(); ABI v43). OrcaPad ships upstream's `info/`
+/// folder there (legacy_compatible_printers.json and the nozzle/filament
+/// tables). Set it once, before the first orca_presets_new.
+orca_result orca_engine_set_resources_dir(const char *path);
+
+/// Desktop "Migrate Filament Presets" (OrcaSlicer 2.5; ABI v43). 2.5
+/// restructured many system filament presets, so a user filament preset
+/// that inherited its printer list from one of them can stop showing on
+/// printers it was made for. Lists those presets as a caller-owned JSON
+/// array of { "preset", "parent", "printers": [the printers it lost] } —
+/// empty when there is nothing to migrate
+/// (PresetBundle::legacy_user_filament_presets).
+orca_result orca_presets_legacy_filaments(orca_presets *presets,
+                                          orca_owned_string *out_json);
+/// Migrates every preset orca_presets_legacy_filaments lists
+/// (PresetBundle::migrate_legacy_user_filament_presets): backs the user
+/// preset folder up into a zip in the data directory, then writes each
+/// preset's printers into its file. The outcome is a caller-owned JSON
+/// object { "found", "backup", "locked", "failed": [names] } carrying the
+/// engine's own states — `backup` empty: the backup failed and nothing was
+/// written; `locked` false: the user presets lock could not be taken and
+/// nothing was written; otherwise `failed` names presets whose files could
+/// not be written. `found` 0 means there was nothing to do (no backup).
+orca_result orca_presets_migrate_legacy_filaments(orca_presets *presets,
+                                                  orca_owned_string *out_json);
 
 /// Desktop-parity config editing: overrides are written to the working
 /// (edited) preset of `kind`; `full_config()` merges edited presets, so

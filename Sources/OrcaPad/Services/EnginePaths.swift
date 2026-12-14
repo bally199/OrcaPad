@@ -30,6 +30,13 @@ enum EnginePathError: Error, LocalizedError, Sendable {
 }
 
 enum EnginePaths {
+    /// The engine's bundled data files (upstream `resources/info`), read
+    /// through the Bridge's resources directory.
+    static var bundledResourcesDirectory: URL {
+        Bundle.module.bundleURL
+            .appendingPathComponent("Resources", isDirectory: true)
+    }
+
     /// Creates the writable data-dir shape required by PresetBundle and links
     /// its read-only system tree to the current app bundle. The symlink must be
     /// recreated every launch because each install changes the bundle UUID.
