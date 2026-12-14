@@ -19,7 +19,14 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="$ROOT/upstream/orcaslicer/src"
 DEPS="$ROOT/upstream/orcaslicer/deps_src"
 CXX="${CXX:-$HOME/.local/share/swiftly/toolchains/6.4.0/usr/bin/clang++}"
-BUILD="$ROOT/Bridge/build-host"
+# Optional sanitizer run (ORCAPAD_HOST_SANITIZE=thread|address|undefined):
+# its own build directory, debug info, and the sanitizer on every
+# translation unit and the link. The engine runs on real oneTBB threads, so
+# `thread` is the one that finds races a plain run only hits now and then.
+SANITIZE="${ORCAPAD_HOST_SANITIZE:-}"
+SAN_FLAGS=()
+[ -z "$SANITIZE" ] || SAN_FLAGS=(-fsanitize="$SANITIZE" -g -fno-omit-frame-pointer)
+BUILD="$ROOT/Bridge/build-host${SANITIZE:+-$SANITIZE}"
 OUT="$BUILD/contract_tests"
 mkdir -p "$BUILD/gen/libslic3r" "$BUILD/obj"
 
@@ -60,6 +67,9 @@ CONLY_FLAGS=(
     -I"$DEPS/clipper2/Clipper2Lib/include" -I"$ROOT/Bridge/cache/expat/lib"
     -I"$DEPS/miniz"
 )
+
+CFLAGS+=("${SAN_FLAGS[@]}")
+CONLY_FLAGS+=("${SAN_FLAGS[@]}")
 
 # fetched cereal headers (same fetch guard as build-core.sh)
 CEREAL="$ROOT/Bridge/cache/cereal/include/cereal"
@@ -208,7 +218,7 @@ mapfile -t OBJS < <(grep -v 'contract_tests\.o$' "$MANIFEST")
 HOST_ARCHIVE="$BUILD/libengine-host.a"
 rm -f "$HOST_ARCHIVE"
 ar rcs "$HOST_ARCHIVE" "${OBJS[@]}"
-"$CXX" -o "$OUT" "$OBJ/contract_tests.o" "$HOST_ARCHIVE" \
+"$CXX" "${SAN_FLAGS[@]}" -o "$OUT" "$OBJ/contract_tests.o" "$HOST_ARCHIVE" \
     -lpthread -ldl -lm -lgmp -lmpfr -latomic
 file "$OUT"
 

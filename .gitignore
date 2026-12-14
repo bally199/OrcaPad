@@ -24,7 +24,7 @@ DerivedData/
 /engine-out/
 /build/
 /Bridge/build-host/
-/Bridge/build-host-ubsan/
+/Bridge/build-host-*/
 
 # Python bytecode (Distribution/*.py, Bridge/tools/*.py)
 __pycache__/

@@ -99,19 +99,19 @@ struct OrcaCloudAuthClient: Sendable {
 
     /// Desktop user_logout: revokes the session server-side.
     func logout(accessToken: String, refreshToken: String) async throws {
-        var request = try request(path: OrcaCloudConfig.logoutPath, query: nil)
+        var request = try makeRequest(path: OrcaCloudConfig.logoutPath, query: nil)
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
         request.httpBody = try encode(refreshToken.isEmpty ? [:] : ["refresh_token": refreshToken])
         _ = try await send(request)
     }
 
     private func token(grant: String, body: [String: String]) async throws -> OrcaCloudSession {
-        var request = try request(path: OrcaCloudConfig.tokenPath, query: "grant_type=\(grant)")
+        var request = try makeRequest(path: OrcaCloudConfig.tokenPath, query: "grant_type=\(grant)")
         request.httpBody = try encode(body)
         return try OrcaCloudSession.parse(json: try await send(request))
     }
 
-    private func request(path: String, query: String?) throws -> URLRequest {
+    private func makeRequest(path: String, query: String?) throws -> URLRequest {
         var text = OrcaCloudConfig.authBase + path
         if let query { text += "?" + query }
         guard let url = URL(string: text) else { throw OrcaCloudError.invalidURL(text) }
