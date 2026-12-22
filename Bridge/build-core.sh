@@ -6,7 +6,7 @@
 # This machine-local build is temporary; ARCHITECTURE.md defines the boundary.
 #
 # Sources of truth:
-#   upstream/orcaslicer          git submodule, tag v2.5.3 (never patched)
+#   upstream/orcaslicer          git submodule, tag v2.5.4 (never patched)
 #   Bridge/engine-cxx/           C++ Bridge boundary (orca_bridge.*)
 #   Bridge/shim/                 temporary platform/dependency adapters
 

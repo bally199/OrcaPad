@@ -36,7 +36,7 @@ scope changes; LESSONS.md on every corrected mistake.
 ## Repository map (structure is normative)
 
 ```
-upstream/orcaslicer/        Untouched engine, git submodule pinned to v2.5.3
+upstream/orcaslicer/        Untouched engine, git submodule pinned to v2.5.4
 Bridge/engine-cxx/          C ABI boundary: orca_bridge.{h,cpp} + adapter TUs
 Bridge/shim/                iOS/Darwin dependency adapters (boost::log, tbb,
                             occt stub, openssl/md5→CommonCrypto, png)

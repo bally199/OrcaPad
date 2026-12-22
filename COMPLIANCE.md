@@ -14,7 +14,7 @@ honestly.
 ## 1. What we distribute, under what terms
 
 - The shipped binary (TestFlight now, App Store later) is one combined work:
-  engine (pinned OrcaSlicer v2.5.3, AGPL-3.0) + Bridge adapters + Swift
+  engine (pinned OrcaSlicer v2.5.4, AGPL-3.0) + Bridge adapters + Swift
   client. Root `LICENSE` = verbatim AGPL-3.0 covering the entire repo
   (§5(c): the whole work is licensed AGPL — satisfied; our own files get
   SPDX headers in W1).
