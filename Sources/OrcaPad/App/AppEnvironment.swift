@@ -26,6 +26,35 @@ final class AppEnvironment {
     /// Top bar ▸ Print plate: asks the Device page to open its send sheet
     /// (the Device page clears it once handled, or when it is left).
     var printRequested = false
+    /// File menu: something the Prepare page presents (cleared once shown).
+    var plateRequest: PlateRequest?
+
+    /// The selected plate as a bed box: the printer's bed moved to the
+    /// plate's place in the plate grid. The rendered bed, the gestures and
+    /// the exports all use it.
+    var currentBed: EngineBed {
+        let base = presets.printVolume.map(EngineBed.init) ?? EngineBed.fallback
+        guard let plate = document.currentPlate else { return base }
+        let width = plate.size.x > 0 ? plate.size.x : base.maxX - base.minX
+        let depth = plate.size.y > 0 ? plate.size.y : base.maxY - base.minY
+        return EngineBed(
+            minX: plate.origin.x,
+            minY: plate.origin.y,
+            maxX: plate.origin.x + width,
+            maxY: plate.origin.y + depth
+        )
+    }
+
+    /// The file name offered for saves and exports: the saved project's, or
+    /// the first object's.
+    var defaultProjectName: String {
+        if let saved = document.lastSavedProject {
+            return saved.deletingPathExtension().lastPathComponent
+        }
+        let first = document.scene?.objects.first?.name ?? ""
+        let base = (first as NSString).deletingPathExtension
+        return base.isEmpty ? "OrcaPad project" : base
+    }
 
     init() {
         let status = StatusCenter()
@@ -162,7 +191,42 @@ final class AppEnvironment {
         return opened
     }
 
+    /// Applies the text field being edited and waits until its value (and
+    /// every edit before it) has reached the engine. Actions that consume
+    /// the settings or the plate call this first.
+    func commitPendingEdits() async {
+        PendingEdits.shared.commitActive()
+        await presets.settleEdits()
+        // A plate edit (size, position, per-object setting) starts its own
+        // document mutation; let it start, then wait for it.
+        await Task.yield()
+        while document.isMutating {
+            do {
+                try await Task.sleep(for: .milliseconds(20))
+            } catch {
+                return // cancelled with the caller
+            }
+        }
+    }
+
+    /// The one entry point of every Slice control.
+    func slice(allPlates: Bool) async {
+        await commitPendingEdits()
+        if allPlates {
+            await slicing.runAll(document: document, presets: presets)
+        } else {
+            await slicing.run(document: document, presets: presets)
+        }
+    }
+
+    /// The last slice still matches what is on screen (desktop: Print plate
+    /// is available).
+    var canPrintPlate: Bool {
+        slicing.isCurrent(document: document, presets: presets)
+    }
+
     func saveProject(named name: String) async {
+        await commitPendingEdits()
         guard let engine = presets.engineForSlicing, presets.isReady else {
             status.report(.document, "save project blocked: presets are not ready")
             return

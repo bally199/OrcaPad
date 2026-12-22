@@ -251,7 +251,7 @@ jobs:
           fi
 
   screens:
-    name: Simulator screenshots
+    name: Simulator UI tests
     needs: engine-slice
     runs-on: ${{ vars.MACOS_RUNNER || 'macos-latest' }}
     timeout-minutes: 60
@@ -284,7 +284,7 @@ jobs:
             "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
           echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
           ditto -x -k "$RUNNER_TEMP/xcodegen.zip" "$RUNNER_TEMP"
-      - name: Build, launch and capture
+      - name: Run the UI tests on an iPad and an iPhone
         timeout-minutes: 45
         env:
           XCODEGEN: ${{ runner.temp }}/xcodegen/bin/xcodegen

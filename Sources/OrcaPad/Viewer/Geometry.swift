@@ -21,41 +21,63 @@ struct VertexPC: Sendable {
 // MARK: - Geometry builders
 
 enum Geometry {
-    /// Machine bed grid from the selected printer's print volume, rendered in
-    /// the bed-centered viewer frame. `bed` is in engine (z-up) millimetres;
-    /// minor lines every 16 mm, bright border.
-    static func bedGrid(for bed: EngineBed, minor: Float = 16) -> [VertexPC] {
+    /// Desktop dark theme (Bed3D::DEFAULT_MODEL_COLOR_DARK and
+    /// PartPlate::LINE_TOP_*_DARK_COLOR).
+    private static let plateColor = SIMD4<Float>(0.255, 0.255, 0.283, 1)
+    private static let gridThin = SIMD4<Float>(0.298, 0.298, 0.333, 1)
+    private static let gridBold = SIMD4<Float>(0.384, 0.384, 0.412, 1)
+    private static let gridEdge = SIMD4<Float>(0.52, 0.52, 0.55, 1)
+
+    /// The printer's plate as two triangles in the bed-centered viewer
+    /// frame, a hair under the grid.
+    static func bedSurface(for bed: EngineBed) -> [VertexPC] {
+        guard bed.maxX > bed.minX, bed.maxY > bed.minY else { return [] }
+        let center = bed.center
+        func corner(_ x: Float, _ y: Float) -> VertexPC {
+            VertexPC(
+                position: CoordinateMapper.viewerPoint(
+                    fromEngine: SIMD3(x, y, -0.2), bedCenter: center),
+                color: plateColor)
+        }
+        let a = corner(bed.minX, bed.minY), b = corner(bed.maxX, bed.minY)
+        let c = corner(bed.maxX, bed.maxY), d = corner(bed.minX, bed.maxY)
+        return [a, b, c, a, c, d]
+    }
+
+    /// The plate grid (desktop Bed_2D::generate_grid): 10 mm lines counted
+    /// from the plate's origin, every fifth one stronger, wider steps on
+    /// very large beds, and the plate's edge. `bed` is in engine (z-up)
+    /// millimetres.
+    static func bedGrid(for bed: EngineBed) -> [VertexPC] {
+        guard bed.maxX > bed.minX, bed.maxY > bed.minY else { return [] }
         let center = bed.center
         var verts: [VertexPC] = []
-        let dim = SIMD4<Float>(0.14, 0.15, 0.18, 1)   // minor grid lines
-        let bright = SIMD4<Float>(0.34, 0.36, 0.42, 1) // border
-
-        func viewer(_ x: Float, _ y: Float) -> SIMD3<Float> {
-            CoordinateMapper.viewerPoint(
-                fromEngine: SIMD3(x, y, 0),
-                bedCenter: center
-            )
+        func line(_ x0: Float, _ y0: Float, _ x1: Float, _ y1: Float, _ color: SIMD4<Float>) {
+            for (x, y) in [(x0, y0), (x1, y1)] {
+                verts.append(VertexPC(
+                    position: CoordinateMapper.viewerPoint(
+                        fromEngine: SIMD3(x, y, 0), bedCenter: center),
+                    color: color))
+            }
         }
-
-        let step = minor > 0 ? minor : 16
-        // Lines of constant engine x
-        var x = bed.minX
-        while x <= bed.maxX {
-            let isEdge = x == bed.minX || x == bed.maxX
-            let c = isEdge ? bright : dim
-            verts.append(VertexPC(position: viewer(x, bed.minY), color: c))
-            verts.append(VertexPC(position: viewer(x, bed.maxY), color: c))
-            x += step
+        let shortEdge = min(bed.maxX - bed.minX, bed.maxY - bed.minY)
+        let step: Float = shortEdge >= 6000 ? 100 : shortEdge >= 1200 ? 50 : shortEdge >= 600 ? 20 : 10
+        var index = 1
+        while bed.minX + Float(index) * step < bed.maxX {
+            let x = bed.minX + Float(index) * step
+            line(x, bed.minY, x, bed.maxY, index % 5 == 0 ? gridBold : gridThin)
+            index += 1
         }
-        // Lines of constant engine y
-        var y = bed.minY
-        while y <= bed.maxY {
-            let isEdge = y == bed.minY || y == bed.maxY
-            let c = isEdge ? bright : dim
-            verts.append(VertexPC(position: viewer(bed.minX, y), color: c))
-            verts.append(VertexPC(position: viewer(bed.maxX, y), color: c))
-            y += step
+        index = 1
+        while bed.minY + Float(index) * step < bed.maxY {
+            let y = bed.minY + Float(index) * step
+            line(bed.minX, y, bed.maxX, y, index % 5 == 0 ? gridBold : gridThin)
+            index += 1
         }
+        line(bed.minX, bed.minY, bed.maxX, bed.minY, gridEdge)
+        line(bed.maxX, bed.minY, bed.maxX, bed.maxY, gridEdge)
+        line(bed.maxX, bed.maxY, bed.minX, bed.maxY, gridEdge)
+        line(bed.minX, bed.maxY, bed.minX, bed.minY, gridEdge)
         return verts
     }
 

@@ -26,7 +26,7 @@ struct GcodeCanvas: UIViewRepresentable {
         let view = MTKView(frame: .zero, device: MTLCreateSystemDefaultDevice())
         view.depthStencilPixelFormat = .depth32Float
         view.sampleCount = 4
-        view.clearColor = MTLClearColor(red: 0.075, green: 0.078, blue: 0.093, alpha: 1)
+        view.clearColor = DesktopTheme.canvasClearColor
         view.isPaused = false
         view.enableSetNeedsDisplay = false
         view.preferredFramesPerSecond = 60
@@ -92,8 +92,8 @@ struct GcodeCanvas: UIViewRepresentable {
             let viewerCenter = CoordinateMapper.viewerPoint(fromEngine: center, bedCenter: bed.center)
             camera.target = SIMD3(viewerCenter.x, max(viewerCenter.y * 0.9, 0), viewerCenter.z)
             camera.distance = min(max(maxDim * 2.6, 60), 1400)
-            camera.pitch = 0.55
-            camera.yaw = -0.65
+            camera.pitch = OrbitCamera.defaultPitch
+            camera.yaw = OrbitCamera.defaultYaw
         }
 
         @objc private func onDoubleTap(_ gesture: UITapGestureRecognizer) {

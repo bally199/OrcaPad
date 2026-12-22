@@ -35,6 +35,8 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var selectedTab: AppTab = RootView.initialTab
     @State private var newProjectConfirmation = false
+    @State private var preferencesPresented = false
+    @State private var aboutPresented = false
     @State private var showDebugOverlay = false
     @State private var devicePresses: [Date] = []
     /// Tip of the Day (app.tips): shown ONCE per launch when enabled.
@@ -60,7 +62,16 @@ struct RootView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            DesktopTopBar(selection: tabSelection)
+            DesktopTopBar(selection: tabSelection, onPrint: printPlate) {
+                FileMenu(
+                    onNewProject: { requestNewProject() },
+                    onOpenProject: { requestOpenProject($0) },
+                    onOpenModel: { importModels([$0]) },
+                    onRequest: { request($0) },
+                    onPreferences: { preferencesPresented = true },
+                    onAbout: { aboutPresented = true }
+                )
+            }
             TabView(selection: $selectedTab) {
                 HomeView(
                     isActive: selectedTab == .home,
@@ -86,6 +97,13 @@ struct RootView: View {
             }
         }
         .background(DesktopTheme.barBackground.ignoresSafeArea())
+        .background {
+            globalShortcuts
+                .frame(width: 0, height: 0)
+                .opacity(0)
+                .accessibilityHidden(true)
+                .allowsHitTesting(false)
+        }
         // Desktop accent everywhere a control follows the tint.
         .tint(DesktopTheme.accent)
         .confirmationDialog(
@@ -205,6 +223,8 @@ struct RootView: View {
         .sheet(isPresented: $tipsPresented) {
             TipsSheet()
         }
+        .sheet(isPresented: $preferencesPresented) { PreferencesScreen() }
+        .sheet(isPresented: $aboutPresented) { AboutView() }
         .confirmationDialog(
             "Open project?",
             isPresented: Binding(
@@ -259,6 +279,50 @@ struct RootView: View {
         } else {
             Task { await openProject(url) }
         }
+    }
+
+    // MARK: Top bar actions
+
+    /// Desktop "Print plate": opens the Device page's send sheet.
+    private func printPlate() {
+        guard environment.canPrintPlate else { return }
+        environment.printRequested = true
+        selectedTab = .device
+    }
+
+    /// Desktop's GLOBAL shortcuts (Shortcuts.cpp), on every page.
+    @ViewBuilder
+    private var globalShortcuts: some View {
+        Button("New Project") { requestNewProject() }
+            .keyboardShortcut("n", modifiers: .command)
+        Button("Open Project") { request(.openProject) }
+            .keyboardShortcut("o", modifiers: .command)
+        Button("Save Project") { request(.saveProject) }
+            .keyboardShortcut("s", modifiers: .command)
+            .disabled(environment.document.scene?.objects.isEmpty != false)
+        Button("Import model") { request(.importModel) }
+            .keyboardShortcut("i", modifiers: .command)
+        Button("Slice plate") { Task { await environment.slice(allPlates: false) } }
+            .keyboardShortcut("r", modifiers: .command)
+        Button("Print plate") { printPlate() }
+            .keyboardShortcut("g", modifiers: [.command, .shift])
+        Button("Preferences") { preferencesPresented = true }
+            .keyboardShortcut(",", modifiers: .command)
+        Button("Next tab") { stepTab(1) }
+            .keyboardShortcut(.tab, modifiers: .control)
+        Button("Previous tab") { stepTab(-1) }
+            .keyboardShortcut(.tab, modifiers: [.control, .shift])
+    }
+
+    private func request(_ request: PlateRequest) {
+        selectedTab = .prepare
+        environment.plateRequest = request
+    }
+
+    private func stepTab(_ step: Int) {
+        let tabs = AppTab.allCases
+        guard let index = tabs.firstIndex(of: selectedTab) else { return }
+        selectedTab = tabs[(index + step + tabs.count) % tabs.count]
     }
 
     // MARK: Home page actions

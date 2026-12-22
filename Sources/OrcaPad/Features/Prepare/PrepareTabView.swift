@@ -13,6 +13,12 @@ struct PrepareTabView: View {
     @Environment(AppEnvironment.self) private var environment
     @Environment(\.openURL) private var openURL
     @Environment(\.horizontalSizeClass) private var sizeClass
+    /// Desktop Process header: the preset's settings, or per-object ones.
+    enum ProcessScope: String, CaseIterable {
+        case global = "Global"
+        case objects = "Objects"
+    }
+    @State private var processScope: ProcessScope = .global
     /// The process page shown in the sidebar (nil = the first page).
     @State private var activePage: String?
     /// Printer / filament settings are edited in their own sheet (desktop:
@@ -99,10 +105,6 @@ struct PrepareTabView: View {
             }
             .navigationTitle("Prepare")
                 .toolbar(.hidden, for: .navigationBar)
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) { sliceButton }
-            }
-            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic))
             .confirmationDialog(
                 "Unsaved changes",
                 isPresented: unsavedChangesPresented(inEditor: false),
@@ -132,70 +134,6 @@ struct PrepareTabView: View {
         "\(autoSlice)-\(environment.document.scene?.revision.rawValue ?? 0)"
     }
 
-    // MARK: Slice action (desktop parity: top toolbar)
-
-    @ViewBuilder
-    private var sliceButton: some View {
-        if environment.slicing.isSlicing {
-            Button {
-                environment.slicing.cancel()
-            } label: {
-                HStack(spacing: 6) {
-                    ProgressView(
-                        value: Double(environment.slicing.progress?.percent ?? 0),
-                        total: 100
-                    )
-                    .frame(width: 64)
-                    Image(systemName: "xmark.circle.fill")
-                }
-            }
-            .accessibilityLabel("Cancel slicing")
-        } else {
-            Menu {
-                Button {
-                    Task {
-                        await environment.slicing.run(
-                            document: environment.document,
-                            presets: presets
-                        )
-                    }
-                } label: {
-                    Label("Slice", systemImage: "scissors")
-                }
-                if environment.document.plates.count > 1 {
-                    Button {
-                        Task {
-                            await environment.slicing.runAll(
-                                document: environment.document,
-                                presets: presets
-                            )
-                        }
-                    } label: {
-                        Label(
-                            "Slice All Plates",
-                            systemImage: "square.stack.3d.up.fill"
-                        )
-                    }
-                }
-            } label: {
-                Label("Slice", systemImage: "scissors")
-                    .font(.headline)
-            } primaryAction: {
-                Task {
-                    await environment.slicing.run(
-                        document: environment.document,
-                        presets: presets
-                    )
-                }
-            }
-            .disabled(
-                environment.document.scene?.objects.isEmpty != false ||
-                    environment.document.isBusy ||
-                    presets.isSelecting
-            )
-        }
-    }
-
     // MARK: Editor
 
     private var isRegular: Bool { sizeClass == .regular }
@@ -206,12 +144,17 @@ struct PrepareTabView: View {
     /// everything scrolls together so the settings are not squeezed out.
     private var editor: some View {
         Group {
-            if isRegular {
+            if processScope == .objects {
                 VStack(spacing: 0) {
-                    sidebarHeader
-                        .padding(.horizontal, 12)
-                        .padding(.top, 10)
-                        .padding(.bottom, 4)
+                    // The narrow panel has no room for the other blocks here.
+                    if isRegular { sidebarHeader.modifier(HeaderInsets()) } else {
+                        processBlock.modifier(HeaderInsets())
+                    }
+                    SidebarObjectsView()
+                }
+            } else if isRegular {
+                VStack(spacing: 0) {
+                    sidebarHeader.modifier(HeaderInsets())
                     settingsList(includeHeader: false)
                 }
             } else {
@@ -372,6 +315,7 @@ struct PrepareTabView: View {
         }
         .buttonStyle(.plain)
         .disabled(presets.isSelecting)
+        .accessibilityIdentifier("combo.\(kind)")
         .popover(isPresented: Binding(
             get: { comboKind == kind },
             set: { if !$0 { comboKind = nil } }
@@ -685,14 +629,25 @@ struct PrepareTabView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
                 blockTitle("Process")
+                // Desktop's Global / Objects switch.
+                Picker("Settings of", selection: $processScope) {
+                    ForEach(ProcessScope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .fixedSize()
+                .accessibilityIdentifier("process.scope")
                 Spacer()
-                modeMenu(for: .process)
-                PresetActionsMenu(kind: .process)
-                    .font(.caption)
+                if processScope == .global {
+                    modeMenu(for: .process)
+                    PresetActionsMenu(kind: .process)
+                        .font(.caption)
+                }
             }
-            presetCombo(.process)
-            pageTabs(.process, selection: $activePage)
-            searchField
+            if processScope == .global {
+                presetCombo(.process)
+                pageTabs(.process, selection: $activePage)
+                searchField
+            }
         }
     }
 
@@ -923,6 +878,7 @@ struct PrepareTabView: View {
                     }
                 }
             }
+            .withoutScrollEdgeEffect()
             .overlay(alignment: .bottom) {
                 Rectangle().fill(DesktopTheme.separator).frame(height: 1)
             }
@@ -946,6 +902,11 @@ struct PrepareTabView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .contentMargins(.top, 0, for: .scrollContent)
+        // Desktop density: rows as tall as their field, no gaps between
+        // the groups beyond their titles.
+        .environment(\.defaultMinListRowHeight, 40)
+        .listSectionSpacing(0)
+        .withoutScrollEdgeEffect()
         .background(DesktopTheme.panelBackground)
     }
 
@@ -1355,6 +1316,15 @@ struct SliceWarningsList: View {
 /// Inline categorized preset list (the pill's kind pages embed it instead
 /// of pushing a picker screen). Vendor sections, checkmark on the current
 /// selection, warning glyph on incompatible entries.
+private struct HeaderInsets: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, 12)
+            .padding(.top, 10)
+            .padding(.bottom, 4)
+    }
+}
+
 private struct InlinePresetList: View {
     let entries: [PresetEntry]
     let selected: String
@@ -1399,6 +1369,7 @@ private struct InlinePresetList: View {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(.secondary)
                 TextField("Search presets", text: $search)
+                    .accessibilityIdentifier("presets.search")
                     .textFieldStyle(.plain)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)

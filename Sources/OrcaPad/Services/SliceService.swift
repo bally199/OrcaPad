@@ -23,6 +23,10 @@ struct CompletedSlice: Sendable {
     /// refresh consumers (Preview) keyed by it.
     let jobID: UInt64
     let sourceRevision: DocumentRevision
+    /// `PresetStore.configRevision` at slice time.
+    let configRevision: Int
+    /// Index of the sliced plate; nil when every plate was sliced.
+    let plateIndex: Int?
     let presetSelection: PresetSelection?
     let outputURL: URL
     let result: SliceResult
@@ -47,6 +51,20 @@ final class SliceService {
     private(set) var progress: SliceProgress?
     private(set) var lastOutcome: CompletedSlice?
     private(set) var lastFailure: AppFailure?
+    /// The settings revision of the running slice (settings are locked
+    /// while it runs).
+    private var activeConfigRevision = 0
+
+    /// Whether the last slice still matches the plate and the settings on
+    /// screen. Desktop disables "Print plate" the moment it does not.
+    func isCurrent(document: DocumentStore, presets: PresetStore) -> Bool {
+        guard let outcome = lastOutcome, !isSlicing, let scene = document.scene else {
+            return false
+        }
+        return outcome.sourceRevision == scene.revision
+            && outcome.configRevision == presets.configRevision
+            && (outcome.plateIndex == nil || outcome.plateIndex == scene.currentPlate)
+    }
 
     init(status: StatusCenter) {
         self.status = status
@@ -110,6 +128,7 @@ final class SliceService {
         let jobID = nextJobID
         activeJobID = jobID
         activeJob = job
+        activeConfigRevision = presets.configRevision
         progress = SliceProgress(percent: 0, message: "starting")
         lastFailure = nil
         let instanceCount = input.snapshot.objects.reduce(0) {
@@ -221,6 +240,7 @@ final class SliceService {
         let jobID = nextJobID
         activeJobID = jobID
         activeJob = job
+        activeConfigRevision = presets.configRevision
         progress = SliceProgress(percent: 0, message: "starting")
         lastFailure = nil
         let instanceCount = input.snapshot.objects.reduce(0) {
@@ -309,6 +329,8 @@ final class SliceService {
             let outcome = CompletedSlice(
                 jobID: jobID,
                 sourceRevision: input.snapshot.revision,
+                configRevision: activeConfigRevision,
+                plateIndex: plateSections.isEmpty ? input.snapshot.currentPlate : nil,
                 presetSelection: presetSelection,
                 outputURL: outputURL,
                 result: sliceResult,

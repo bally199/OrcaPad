@@ -53,6 +53,8 @@ struct DeviceTabView: View {
                     .padding(.top, 8)
                 deviceLayout
             }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(DesktopTheme.canvasBackground.ignoresSafeArea())
                 .navigationTitle(selected?.name ?? "Device")
                 .toolbar(.hidden, for: .navigationBar)
                 .navigationBarTitleDisplayMode(.inline)
@@ -249,7 +251,11 @@ struct DeviceTabView: View {
             )
         }
         .padding(6)
-        .background(.ultraThinMaterial, in: Capsule())
+        .background(DesktopTheme.barBackground, in: RoundedRectangle(cornerRadius: 9))
+        .overlay(
+            RoundedRectangle(cornerRadius: 9)
+                .strokeBorder(DesktopTheme.separator, lineWidth: 1)
+        )
     }
 
     // MARK: Actions

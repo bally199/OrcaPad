@@ -127,7 +127,9 @@ final class PresetStore {
     private(set) var machines: [PresetEntry] = []
     private(set) var filaments: [PresetEntry] = []
     private(set) var processes: [PresetEntry] = []
-    private(set) var selection: PresetSelection = .empty
+    private(set) var selection: PresetSelection = .empty {
+        didSet { if selection != oldValue { configRevision += 1 } }
+    }
     private(set) var isSelecting = false
     /// Selected machine's print volume; nil until presets are ready.
     private(set) var printVolume: PrintVolume?
@@ -137,7 +139,16 @@ final class PresetStore {
     /// Per-kind edited (working) and selected-system config dumps. Diffing the
     /// two is how the editor detects modified values — engine truth, no
     /// client-side default tables.
-    private(set) var editedConfigs: [PresetKind: [String: String]] = [:]
+    private(set) var editedConfigs: [PresetKind: [String: String]] = [:] {
+        didSet { if editedConfigs != oldValue { configRevision += 1 } }
+    }
+    /// Advances when the settings a slice would use change (a value, a
+    /// preset selection): a finished slice compares it to know whether its
+    /// G-code still belongs to what is on screen.
+    private(set) var configRevision = 0
+    /// Advances when every queued edit has been answered.
+    private(set) var editsSettled = 0
+    @ObservationIgnored private var queuedEdits: [Task<Void, Never>] = []
     private(set) var systemConfigs: [PresetKind: [String: String]] = [:]
 
     /// Desktop "Migrate Filament Presets": what the prompt lists.
@@ -1440,6 +1451,23 @@ final class PresetStore {
         case .failure(let failure):
             status.report(.presets, failure: failure)
         }
+    }
+
+    /// `setValue` for editor rows: edits run one after another, in the
+    /// order they were made, and `settleEdits` waits for them.
+    func queueValue(kind: PresetKind, key: String, serializedValue: String) {
+        let previous = queuedEdits.last
+        queuedEdits.append(Task {
+            await previous?.value
+            await setValue(kind: kind, key: key, serializedValue: serializedValue)
+            queuedEdits.removeFirst()
+            if queuedEdits.isEmpty { editsSettled += 1 }
+        })
+    }
+
+    /// Returns once every edit queued so far has reached the engine.
+    func settleEdits() async {
+        while let last = queuedEdits.last { await last.value }
     }
 
     /// Restores one key of the edited preset of `kind` from its selection.

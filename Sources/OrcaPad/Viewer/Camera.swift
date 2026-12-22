@@ -93,9 +93,12 @@ enum CameraViewPreset: String, CaseIterable, Identifiable, Sendable {
     /// viewer -Z): eye azimuth and elevation above the horizon.
     var angles: (yaw: Float, pitch: Float) {
         switch self {
-        case .defaultValue: return (-0.65, 0.42)
-        case .top: return (0, OrbitCamera.maxPitch)
-        case .bottom: return (0, OrbitCamera.minPitch)
+        // Desktop set_default_orientation: from the front left, 45 degrees
+        // above the bed.
+        case .defaultValue: return (OrbitCamera.defaultYaw, OrbitCamera.defaultPitch)
+        // Desktop keeps the printer's front at the bottom of the screen.
+        case .top: return (Float.pi / 2, OrbitCamera.maxPitch)
+        case .bottom: return (Float.pi / 2, OrbitCamera.minPitch)
         // engine -Y (the printer front) is viewer +Z -> yaw +pi/2
         case .front: return (Float.pi / 2, 0)
         case .rear: return (-Float.pi / 2, 0)
@@ -114,21 +117,23 @@ enum CameraViewPreset: String, CaseIterable, Identifiable, Sendable {
 final class OrbitCamera {
     /// Bed centre, slightly raised so the default view frames the object.
     var target = simd_float3(0, 15, 0)
-    var yaw: Float = -0.65     // radians; 0 looks down -Z... (eye azimuth)
-    var pitch: Float = 0.42    // radians above horizon
+    static let defaultYaw: Float = 3 * .pi / 4
+    static let defaultPitch: Float = .pi / 4
+    var yaw: Float = OrbitCamera.defaultYaw     // radians; 0 looks down -Z... (eye azimuth)
+    var pitch: Float = OrbitCamera.defaultPitch    // radians above horizon
     var distance: Float = 330
 
     private struct Goal {
         var target = simd_float3(0, 15, 0)
-        var yaw: Float = -0.65
-        var pitch: Float = 0.42
+        var yaw: Float = OrbitCamera.defaultYaw
+        var pitch: Float = OrbitCamera.defaultPitch
         var distance: Float = 330
     }
 
     private var goal = Goal()
     private var animating = false
     /// Yaw wraps: animate along the SHORT arc.
-    private var yawGoal: Float = -0.65
+    private var yawGoal: Float = OrbitCamera.defaultYaw
 
     /// Starts a smooth move (call from automation: framing, view presets).
     func animate(target: simd_float3, distance: Float, yaw: Float, pitch: Float) {
@@ -169,6 +174,14 @@ final class OrbitCamera {
     }
 
     let fovY = Float.pi / 4
+    /// Width / height of the canvas; nil until its first layout.
+    var aspect: Float?
+
+    /// Distance at which something `diagonal` mm across fits a canvas of
+    /// any shape (a tall one is limited by its width).
+    func distance(fittingDiagonal diagonal: Float) -> Float {
+        diagonal * 1.05 / (2 * tan(fovY * 0.5) * min(aspect ?? 1, 1))
+    }
     let near: Float = 1
     let far: Float = 5000
 
@@ -227,7 +240,7 @@ final class OrbitCamera {
 
     func zoom(by scale: Float) {
         cancelAnimation()
-        distance = min(max(distance / max(scale, 0.05), 70), 1400)
+        distance = min(max(distance / max(scale, 0.05), 70), 2400)
     }
 
     /// Two-finger drag: translate the target in the camera's screen plane.

@@ -16,6 +16,8 @@ struct ObjectSettingsSheet: View {
     /// A quick-menu pick (frequent settings / object-list settings row):
     /// seeds this override with today's resolved value when absent.
     var preselectKey: String?
+    /// Shown inside the sidebar (Process ▸ Objects) instead of as a sheet.
+    var embedded = false
 
     @Environment(AppEnvironment.self) private var environment
     @Environment(\.dismiss) private var dismiss
@@ -31,85 +33,77 @@ struct ObjectSettingsSheet: View {
     private var document: DocumentStore { environment.document }
 
     var body: some View {
-        NavigationStack {
-            List {
-                if let loadFailure {
-                    Section {
-                        Label(loadFailure, systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.red)
-                    }
-                }
-                Section {
-                    if overrides.isEmpty {
-                        Text("No overrides: this \(volumeID == nil ? "object" : "part") uses the process preset.")
-                            .foregroundStyle(.secondary)
-                    }
-                    ForEach(sortedKeys, id: \.self) { key in
-                        if let schema = schemaIndex[key], let value = overrides[key] {
-                            SettingsEditorRowView(
-                                row: SettingsEditorRow(schema: schema, value: value, isModified: true),
-                                onCommit: { newValue in commit(key: key, value: newValue) },
-                                onReset: { erase(key: key) },
-                                onReject: { message in
-                                    environment.status.report(
-                                        .document,
-                                        failure: .invariant(operation: "set \(key)", diagnostic: message)
-                                    )
-                                }
-                            )
-                        } else {
-                            Text("\(key) = \(overrides[key] ?? "")")
-                                .font(.caption.monospaced())
+        Group {
+            if embedded {
+                overridesList
+            } else {
+                NavigationStack {
+                    overridesList
+                    .navigationTitle(title)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { dismiss() }
                         }
-                    }
-                } header: {
-                    Text("Overrides")
-                } footer: {
-                    Text("Tap the reset arrow to remove an override. Changes are undoable.")
-                }
-                // Desktop object-level "Flush options" (PrintObjectConfig
-                // booleans): object settings only — parts override
-                // PrintRegionConfig, which does not define these keys.
-                if !flushKeys.isEmpty {
-                    Section {
-                        ForEach(flushKeys, id: \.self) { key in
-                            if let schema = schemaIndex[key] {
-                                SettingsEditorRowView(
-                                    row: SettingsEditorRow(
-                                        schema: schema,
-                                        value: flushValue(key),
-                                        isModified: overrides[key] != nil
-                                    ),
-                                    onCommit: { newValue in
-                                        commit(key: key, value: newValue)
-                                    },
-                                    onReset: { erase(key: key) },
-                                    onReject: { message in
-                                        environment.status.report(
-                                            .document,
-                                            failure: .invariant(
-                                                operation: "set \(key)",
-                                                diagnostic: message
-                                            )
-                                        )
-                                    }
-                                )
+                        ToolbarItem(placement: .primaryAction) {
+                            Button {
+                                addPresented = true
+                            } label: {
+                                Label("Add setting", systemImage: "plus")
                             }
+                            .disabled(allowedKeys.isEmpty || document.isBusy)
                         }
-                    } header: {
-                        Text("Flushing")
-                    } footer: {
-                        Text("Prime-tower purging targets for this object. Values start from today's resolved config; the reset arrow returns to it.")
                     }
+                }
+                .presentationDetents([.medium, .large])
+            }
+        }
+        .sheet(isPresented: $addPresented) {
+            OptionPicker(
+                keys: allowedKeys.filter { overrides[$0] == nil },
+                schema: schemaIndex
+            ) { key in
+                addPresented = false
+                let seed = resolved[key] ?? schemaIndex[key]?.defaultValue ?? ""
+                commit(key: key, value: seed)
+            }
+        }
+        .task(id: document.scene?.revision) { await reload() }
+        .task { await loadStatic() }
+    }
+
+    private var overridesList: some View {
+        List {
+            if let loadFailure {
+                Section {
+                    Label(loadFailure, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.red)
                 }
             }
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+            Section {
+                if overrides.isEmpty {
+                    Text("No overrides: this \(volumeID == nil ? "object" : "part") uses the process preset.")
+                        .foregroundStyle(.secondary)
                 }
-                ToolbarItem(placement: .primaryAction) {
+                ForEach(sortedKeys, id: \.self) { key in
+                    if let schema = schemaIndex[key], let value = overrides[key] {
+                        SettingsEditorRowView(
+                            row: SettingsEditorRow(schema: schema, value: value, isModified: true),
+                            onCommit: { newValue in commit(key: key, value: newValue) },
+                            onReset: { erase(key: key) },
+                            onReject: { message in
+                                environment.status.report(
+                                    .document,
+                                    failure: .invariant(operation: "set \(key)", diagnostic: message)
+                                )
+                            }
+                        )
+                    } else {
+                        Text("\(key) = \(overrides[key] ?? "")")
+                            .font(.caption.monospaced())
+                    }
+                }
+                if embedded {
                     Button {
                         addPresented = true
                     } label: {
@@ -117,21 +111,47 @@ struct ObjectSettingsSheet: View {
                     }
                     .disabled(allowedKeys.isEmpty || document.isBusy)
                 }
+            } header: {
+                Text("Overrides")
+            } footer: {
+                Text("Tap the reset arrow to remove an override. Changes are undoable.")
             }
-            .sheet(isPresented: $addPresented) {
-                OptionPicker(
-                    keys: allowedKeys.filter { overrides[$0] == nil },
-                    schema: schemaIndex
-                ) { key in
-                    addPresented = false
-                    let seed = resolved[key] ?? schemaIndex[key]?.defaultValue ?? ""
-                    commit(key: key, value: seed)
+            // Desktop object-level "Flush options" (PrintObjectConfig
+            // booleans): object settings only — parts override
+            // PrintRegionConfig, which does not define these keys.
+            if !flushKeys.isEmpty {
+                Section {
+                    ForEach(flushKeys, id: \.self) { key in
+                        if let schema = schemaIndex[key] {
+                            SettingsEditorRowView(
+                                row: SettingsEditorRow(
+                                    schema: schema,
+                                    value: flushValue(key),
+                                    isModified: overrides[key] != nil
+                                ),
+                                onCommit: { newValue in
+                                    commit(key: key, value: newValue)
+                                },
+                                onReset: { erase(key: key) },
+                                onReject: { message in
+                                    environment.status.report(
+                                        .document,
+                                        failure: .invariant(
+                                            operation: "set \(key)",
+                                            diagnostic: message
+                                        )
+                                    )
+                                }
+                            )
+                        }
+                    }
+                } header: {
+                    Text("Flushing")
+                } footer: {
+                    Text("Prime-tower purging targets for this object. Values start from today's resolved config; the reset arrow returns to it.")
                 }
             }
-            .task(id: document.scene?.revision) { await reload() }
-            .task { await loadStatic() }
         }
-        .presentationDetents([.medium, .large])
     }
 
     private var sortedKeys: [String] {

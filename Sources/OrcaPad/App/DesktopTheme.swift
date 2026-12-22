@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (c) 2026 OrcaPad contributors
 
+import Metal
 import SwiftUI
 
 /// Desktop-OrcaSlicer look for the app shell: the dark panel greys and the
@@ -16,8 +17,17 @@ enum DesktopTheme {
     static let panelBackground = Color(red: 43.0 / 255.0, green: 43.0 / 255.0, blue: 47.0 / 255.0)
     static let cardBackground = Color(red: 56.0 / 255.0, green: 56.0 / 255.0, blue: 61.0 / 255.0)
     static let canvasBackground = Color(red: 38.0 / 255.0, green: 38.0 / 255.0, blue: 42.0 / 255.0)
+    /// Edit fields: darker than the panel, with a thin frame.
+    static let fieldBackground = Color(red: 31.0 / 255.0, green: 31.0 / 255.0, blue: 34.0 / 255.0)
+    static let fieldBorder = Color(red: 74.0 / 255.0, green: 74.0 / 255.0, blue: 82.0 / 255.0)
     static let separator = Color(red: 60.0 / 255.0, green: 60.0 / 255.0, blue: 66.0 / 255.0)
 
+    /// 3D canvas background (desktop DEFAULT_BG_LIGHT_COLOR_DARK).
+    static var canvasClearColor: MTLClearColor {
+        MTLClearColor(red: 0.329, green: 0.329, blue: 0.353, alpha: 1)
+    }
+    static let canvasClear = Color(red: 0.329, green: 0.329, blue: 0.353)
+
     static let topBarHeight: CGFloat = 48
-    static let sidebarWidth: CGFloat = 380
+    static let sidebarWidth: CGFloat = 350
 }

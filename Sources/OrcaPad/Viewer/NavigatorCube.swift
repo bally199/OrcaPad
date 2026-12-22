@@ -23,7 +23,8 @@ struct CameraOrientation: Equatable, Sendable {
 final class CameraOrientationCenter {
     static let shared = CameraOrientationCenter()
 
-    private(set) var orientation = CameraOrientation(yaw: -0.65, pitch: 0.42)
+    private(set) var orientation = CameraOrientation(
+        yaw: OrbitCamera.defaultYaw, pitch: OrbitCamera.defaultPitch)
 
     private init() {}
 

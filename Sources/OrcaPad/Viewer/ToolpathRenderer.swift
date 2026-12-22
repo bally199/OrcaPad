@@ -97,6 +97,7 @@ final class ToolpathRenderer: NSObject, MTKViewDelegate {
     private var depthState: MTLDepthStencilState!
 
     private var bedVB: MTLBuffer?
+    private var plateSurface: [VertexPC] = []
     private var bedVertexCount = 0
 
     // Extrusions: ribbons (indexed, 12 indices/segment) or lines (2 verts).
@@ -169,6 +170,7 @@ final class ToolpathRenderer: NSObject, MTKViewDelegate {
 
         let grid = Geometry.bedGrid(for: key.bed)
         bedVertexCount = grid.count
+        plateSurface = Geometry.bedSurface(for: key.bed)
         bedVB = grid.isEmpty ? nil : device.makeBuffer(
             bytes: grid,
             length: MemoryLayout<VertexPC>.stride * grid.count,
@@ -417,6 +419,12 @@ final class ToolpathRenderer: NSObject, MTKViewDelegate {
         encoder.setCullMode(.none)
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<LineUniforms>.stride, index: 1)
 
+        // Transparent from below, as on desktop.
+        if camera.pitch > 0, !plateSurface.isEmpty {
+            encoder.setVertexBytes(
+                plateSurface, length: MemoryLayout<VertexPC>.stride * plateSurface.count, index: 0)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: plateSurface.count)
+        }
         if let bedVB, bedVertexCount > 0 {
             encoder.setVertexBuffer(bedVB, offset: 0, index: 0)
             encoder.drawPrimitives(type: .line, vertexStart: 0, vertexCount: bedVertexCount)

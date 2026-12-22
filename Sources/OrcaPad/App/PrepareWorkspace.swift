@@ -66,13 +66,15 @@ struct PrepareWorkspace: View {
             PrepareTabView()
                 .opacity(!isRegular && panelLevel == .collapsed ? 0 : 1)
         }
-        .background(DesktopTheme.panelBackground)
+        .background(DesktopTheme.panelBackground.ignoresSafeArea(edges: .bottom))
         .overlay(alignment: isRegular ? .trailing : .top) {
             Rectangle()
                 .fill(DesktopTheme.separator)
                 .frame(width: isRegular ? 1 : nil, height: isRegular ? nil : 1)
         }
-        .clipped()
+        // The settings scroll on under the home indicator, so the bottom
+        // edge stays open; the other three clip a collapsing panel.
+        .clipShape(OpenBottom())
     }
 
     /// Pull-up handle (compact width): tap toggles collapsed/half, a drag up
@@ -101,6 +103,12 @@ struct PrepareWorkspace: View {
             .accessibilityLabel("Settings panel")
             .accessibilityHint("Tap to show or hide the printer, filament and process settings")
             .accessibilityAddTraits(.isButton)
+    }
+}
+
+private struct OpenBottom: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path(CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height + 60))
     }
 }
 

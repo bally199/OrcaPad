@@ -132,6 +132,7 @@ final class Renderer: NSObject, MTKViewDelegate {
     // Bed grid
     private var gridVB: MTLBuffer!
     private var gridVertexCount: Int = 0
+    private var plateSurface: [VertexPC] = []
     /// Outlines of the non-current plates (ABI v27): dimmed rectangles in
     /// viewer space, rebuilt on every scene apply (cheap: <= 36 rects).
     private var plateOutlineVertices: [VertexPC] = []
@@ -1106,6 +1107,7 @@ final class Renderer: NSObject, MTKViewDelegate {
     private func buildScene(for bed: EngineBed) {
         let grid = Geometry.bedGrid(for: bed)
         gridVertexCount = grid.count
+        plateSurface = Geometry.bedSurface(for: bed)
         gridVB = device.makeBuffer(
             bytes: grid, length: MemoryLayout<VertexPC>.stride * grid.count,
             options: .storageModeShared)
@@ -1290,8 +1292,8 @@ final class Renderer: NSObject, MTKViewDelegate {
         // Inactive plates are DIMMED MINI-BEDS: a border plus a sparse
         // grid (every 50 mm), clearly their own bed — never confused with
         // the current plate's border, never invisible.
-        let border = SIMD4<Float>(0.42, 0.46, 0.55, 1)
-        let line = SIMD4<Float>(0.24, 0.26, 0.32, 1)
+        let border = SIMD4<Float>(0.431, 0.431, 0.463, 1)
+        let line = SIMD4<Float>(0.384, 0.384, 0.412, 1)
         for plate in scene.plates where plate.index != scene.currentPlate {
             let a = CoordinateMapper.viewerPoint(
                 fromEngine: SIMD3(plate.origin.x, plate.origin.y, 0),
@@ -1372,9 +1374,10 @@ final class Renderer: NSObject, MTKViewDelegate {
         let maxDim = max(bbMax.x - bbMin.x, bbMax.y - bbMin.y, bbMax.z - bbMin.z)
         camera.animate(
             target: SIMD3((bbMin.x + bbMax.x) * 0.5, 0, (bbMin.z + bbMax.z) * 0.5),
-            distance: min(max(maxDim * 1.6, 110), 1400),
-            yaw: -0.65,
-            pitch: 0.42
+            distance: min(max(
+                maxDim * 1.6, camera.distance(fittingDiagonal: simd_length(bbMax - bbMin)), 110), 2400),
+            yaw: OrbitCamera.defaultYaw,
+            pitch: OrbitCamera.defaultPitch
         )
     }
 
@@ -1419,9 +1422,10 @@ final class Renderer: NSObject, MTKViewDelegate {
         let maxDim = max(size.x, max(size.y, size.z))
         camera.animate(
             target: (bbMin + bbMax) * 0.5 * SIMD3(1, 0.6, 1),
-            distance: min(max(maxDim * 1.7, 110), 1400),
-            yaw: -0.65,
-            pitch: 0.42
+            distance: min(max(
+                maxDim * 1.6, camera.distance(fittingDiagonal: simd_length(SIMD2(size.x, size.z))), 110), 2400),
+            yaw: OrbitCamera.defaultYaw,
+            pitch: OrbitCamera.defaultPitch
         )
     }
 
@@ -1469,7 +1473,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         let extent = bbMax - bbMin
         thumbCamera.target = (bbMin + bbMax) * 0.5
         thumbCamera.distance = max(simd_length(extent) * 1.35, 20)
-        thumbCamera.yaw = -0.65
+        thumbCamera.yaw = OrbitCamera.defaultYaw
         thumbCamera.pitch = 0.62
         let viewProj = thumbCamera.projection(aspect: 1) * thumbCamera.viewMatrix
 
@@ -2000,7 +2004,13 @@ final class Renderer: NSObject, MTKViewDelegate {
     }
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
-        // Aspect is derived per-frame from view.drawableSize; nothing to do.
+        // The projection takes the aspect per frame from view.drawableSize;
+        // the camera needs it to frame the plate. A view framed before its
+        // first layout is framed again now that the shape is known.
+        guard size.width > 0, size.height > 0 else { return }
+        let firstLayout = camera.aspect == nil
+        camera.aspect = Float(size.width / size.height)
+        if firstLayout { frameScene() }
     }
 
     func draw(in view: MTKView) {
@@ -2021,6 +2031,20 @@ final class Renderer: NSObject, MTKViewDelegate {
 
         let aspect = Float(view.drawableSize.width / max(view.drawableSize.height, 1))
         let viewProj = camera.projection(aspect: aspect) * camera.viewMatrix
+
+        // The plate itself, under everything; seen from below it is
+        // transparent, as on desktop.
+        if camera.pitch > 0, !plateSurface.isEmpty {
+            encoder.setRenderPipelineState(linePipeline)
+            encoder.setDepthStencilState(overlayDepthState)
+            var surfaceUniforms = LineUniforms(mvp: viewProj)
+            encoder.setVertexBytes(
+                &surfaceUniforms, length: MemoryLayout<LineUniforms>.stride, index: 1)
+            encoder.setVertexBytes(
+                plateSurface, length: MemoryLayout<VertexPC>.stride * plateSurface.count, index: 0)
+            encoder.drawPrimitives(
+                type: .triangle, vertexStart: 0, vertexCount: plateSurface.count)
+        }
 
         // Grid (bed) — desktop "Gridlines" toggle skips the whole plate
         // grid draw (PartPlate.cpp:3383 gates the plate grid the same way).
@@ -2047,12 +2071,15 @@ final class Renderer: NSObject, MTKViewDelegate {
                 &plateUniforms,
                 length: MemoryLayout<LineUniforms>.stride, index: 1
             )
-            var outlines = plateOutlineVertices
-            encoder.setVertexBytes(
-                &outlines,
-                length: MemoryLayout<VertexPC>.stride * outlines.count,
-                index: 0
-            )
+            // A buffer, not setVertexBytes: that call takes 4 KB at most,
+            // which six or seven extra plates exceed.
+            let outlines = plateOutlineVertices
+            encoder.setVertexBuffer(
+                device.makeBuffer(
+                    bytes: outlines,
+                    length: MemoryLayout<VertexPC>.stride * outlines.count,
+                    options: .storageModeShared),
+                offset: 0, index: 0)
             encoder.drawPrimitives(
                 type: .line, vertexStart: 0,
                 vertexCount: outlines.count

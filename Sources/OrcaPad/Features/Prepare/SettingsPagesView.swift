@@ -90,10 +90,13 @@ struct SettingsPagesSections: View {
                                     lookup: SettingsValueLookup(
                                         edited: presets.editedConfigs[kind] ?? [:],
                                         system: presets.systemConfigs[kind] ?? [:])),
+                                editsSettled: presets.editsSettled,
                                 onCommit: { commit(row.key, $0) },
                                 onReset: { reset(row.key) },
                                 onReject: { environment.status.report(.presets, $0) }
                             )
+                            .listRowInsets(EdgeInsets(top: 3, leading: 14, bottom: 3, trailing: 14))
+                            .listRowSeparator(.hidden)
                         }
                     }
                 } header: {
@@ -117,9 +120,7 @@ struct SettingsPagesSections: View {
     }
 
     private func commit(_ key: String, _ value: String) {
-        Task {
-            await presets.setValue(kind: kind, key: key, serializedValue: value)
-        }
+        presets.queueValue(kind: kind, key: key, serializedValue: value)
     }
 
     private func reset(_ key: String) {
@@ -208,6 +209,9 @@ private struct GroupHeader: View {
                 Image(systemName: collapsed ? "chevron.right" : "chevron.down")
                     .font(.caption2.weight(.bold))
                 Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.primary)
+                    .textCase(nil)
                 if modifiedCount > 0 {
                     Text("\(modifiedCount) modified")
                         .font(.caption2)
@@ -247,6 +251,7 @@ struct PerElementVectorEditor: View {
                             .textFieldStyle(.roundedBorder)
                             .font(.caption.monospaced())
                             .onSubmit { commit() }
+                            .commitsOnBlur { commit() }
                     }
                 }
             }
@@ -268,6 +273,7 @@ struct PerElementVectorEditor: View {
         let combined = elements
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .joined(separator: ",")
+        guard combined != value else { return }
         // element-level numeric sanity: every element must parse
         for element in elements {
             let trimmed = element.trimmingCharacters(in: .whitespaces)
@@ -287,11 +293,17 @@ struct SettingsEditorRowView: View {
     /// Desktop dependency grey-out (SettingsRowGreyouts): non-nil disables
     /// the editor and renders the reason; nil = freely editable.
     var disabledReason: String? = nil
+    /// Advances when every queued edit has been answered by the engine: a
+    /// row whose value was refused then shows the value in force again,
+    /// never the refused one.
+    var editsSettled = 0
     let onCommit: (String) -> Void
     let onReset: () -> Void
     let onReject: (String) -> Void
 
     @State private var draft = ""
+    /// The value last read from or handed to the engine.
+    @State private var committed = ""
     @State private var rejection: String?
     @State private var showTooltip = false
     @State private var editingMultiline = false
@@ -322,7 +334,7 @@ struct SettingsEditorRowView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
                 labelColumn
                 Spacer(minLength: 8)
                 editor
@@ -362,10 +374,19 @@ struct SettingsEditorRowView: View {
                     .foregroundStyle(.red)
             }
         }
-        .onAppear { draft = row.value }
+        .onAppear {
+            draft = row.value
+            committed = row.value
+        }
         .onChange(of: row.value) { _, newValue in
             draft = newValue
+            committed = newValue
             rejection = nil
+        }
+        .onChange(of: editsSettled) { _, _ in
+            guard draft == committed, draft != row.value else { return }
+            draft = row.value
+            committed = row.value
         }
         .sheet(isPresented: $editingMultiline) { multilineSheet }
     }
@@ -473,28 +494,38 @@ struct SettingsEditorRowView: View {
                 }
                 TextField("value", text: $draft)
                     .onSubmit(submit)
-                    .font(.callout.monospaced())
-                    .multilineTextAlignment(.trailing)
-                    .frame(maxWidth: row.editorKind == .numeric ? 110 : 220)
+                    .commitsOnBlur(submit)
+                    .font(.callout)
+                    .monospacedDigit()
+                    .multilineTextAlignment(row.editorKind == .numeric ? .trailing : .leading)
+                    .padding(.horizontal, 8)
+                    .frame(maxWidth: row.editorKind == .numeric ? 92 : 220, minHeight: 32)
+                    .background(
+                        DesktopTheme.fieldBackground, in: RoundedRectangle(cornerRadius: 5))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5)
+                            .strokeBorder(DesktopTheme.fieldBorder, lineWidth: 1))
+                    .accessibilityIdentifier("setting.\(row.key)")
                     .keyboardType(row.editorKind == .numeric ? .numbersAndPunctuation : .default)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                     .foregroundStyle(
                         rejection != nil ? Color.red
-                            : (row.isModified ? Color.accentColor : Color.secondary)
+                            : (row.isModified ? Color.accentColor : Color.primary)
                     )
             }
         }
     }
 
     private func submit() {
-        guard draft != row.value else { return }
+        guard draft != committed else { return }
         if let message = row.numericRejection(for: draft) {
             rejection = message
             onReject(message)
             return
         }
         rejection = nil
+        committed = draft
         onCommit(draft)
     }
 

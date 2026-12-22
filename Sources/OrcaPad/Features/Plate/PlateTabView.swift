@@ -34,8 +34,6 @@ struct PlateTabView: View {
     @State private var countText = ""
     @State private var renameText = ""
     @State private var deleteAllConfirmation = false
-    @State private var aboutPresented = false
-    @State private var newProjectConfirmation = false
     @State private var cutPresented = false
     @State private var paintRadius: Double = 2.0
     @State private var paintState: Int32 = 1
@@ -68,7 +66,7 @@ struct PlateTabView: View {
     @State private var overhangThresholdDegrees: Double = 55
     @State private var showGridlines = true
     @State private var viewerMSAA = true
-    @State private var showFPS = true
+    @State private var showFPS = false
     @State private var simplifyPresented = false
     @State private var subdivideConfirmation = false
     /// Assembly mode (desktop AssembleView toggle, ABI v42): explode
@@ -87,22 +85,7 @@ struct PlateTabView: View {
 
     private var document: DocumentStore { environment.document }
 
-    private var bed: EngineBed {
-        let base = environment.presets.printVolume.map(EngineBed.init) ?? EngineBed.fallback
-        // The rendered bed IS the current plate (desktop): shift the
-        // printer's bed box to the selected plate's world origin so the
-        // grid, gestures and camera anchor there; other plates keep their
-        // true relative offsets beside it.
-        guard let plate = document.currentPlate else { return base }
-        let width = plate.size.x > 0 ? plate.size.x : base.maxX - base.minX
-        let depth = plate.size.y > 0 ? plate.size.y : base.maxY - base.minY
-        return EngineBed(
-            minX: plate.origin.x,
-            minY: plate.origin.y,
-            maxX: plate.origin.x + width,
-            maxY: plate.origin.y + depth
-        )
-    }
+    private var bed: EngineBed { environment.currentBed }
 
     /// Bottom bar stack: plate chips, filament bar, manipulation panel.
     @ViewBuilder
@@ -470,14 +453,17 @@ struct PlateTabView: View {
         // 3D navigator (desktop "Show 3D Navigator"): corner cube mirroring
         // the camera; taps apply the desktop camera view presets.
         .overlay(alignment: .topTrailing) {
-            if showNavigator, document.scene != nil {
-                NavigatorCube { preset in
-                    document.applyCameraView(preset)
+            VStack(alignment: .trailing, spacing: 8) {
+                if showNavigator, document.scene != nil {
+                    NavigatorCube { preset in
+                        document.applyCameraView(preset)
+                    }
+                    .accessibilityLabel("3D navigator")
                 }
-                .padding(.trailing, 14)
-                .padding(.top, 66)
-                .accessibilityLabel("3D navigator")
+                viewMenu
             }
+            .padding(.trailing, 14)
+            .padding(.top, 76)
         }
         // Hardware-keyboard parity for the 3D editor (desktop KBShortcuts
         // plater table): hidden zero-size buttons driving the SAME actions
@@ -507,7 +493,8 @@ struct PlateTabView: View {
             await reloadShells()
         }
         .sheet(isPresented: $objectsPresented) { objectsList }
-        .sheet(isPresented: $aboutPresented) { AboutView() }
+        .modifier(ObjectPrompts(host: self, active: !objectsPresented))
+        .task(id: environment.plateRequest) { await presentPlateRequest() }
         .confirmationDialog(
             "Open project?",
             isPresented: Binding(
@@ -534,19 +521,6 @@ struct PlateTabView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Saved as a 3MF project in Files ▸ OrcaPad ▸ Projects (opens in OrcaSlicer and Bambu Studio).")
-        }
-        .confirmationDialog(
-            "Start a new project?",
-            isPresented: $newProjectConfirmation,
-            titleVisibility: .visible
-        ) {
-            Button("New project", role: .destructive) {
-                Task {
-                    await document.newProject(bed: environment.presets.printVolume)
-                }
-            }
-        } message: {
-            Text("The plate is cleared and the undo history is discarded. Printer, filament and process selections stay.")
         }
         .fileImporter(
             isPresented: $svgImportPresented,
@@ -621,31 +595,6 @@ struct PlateTabView: View {
                     failure: AppFailure.wrap(error, operation: "choose replacement file")
                 )
             }
-        }
-        // Rename (object menu + the desktop Space-key shortcut): the same
-        // prompt the Objects sheet hosts, attached to the Plate canvas.
-        .alert("Rename", isPresented: Binding(
-            get: { renameTarget != nil },
-            set: { if !$0 { renameTarget = nil } }
-        )) {
-            TextField("Name", text: $renameText)
-            Button("Rename") {
-                if let target = renameTarget {
-                    let name = renameText
-                    Task {
-                        switch target {
-                        case .object(let objectID):
-                            await document.rename(objectID, to: name)
-                        case .volume(let objectID, let volumeID):
-                            await document.renameVolume(
-                                volumeID, to: name, objectID: objectID
-                            )
-                        }
-                    }
-                }
-                renameTarget = nil
-            }
-            Button("Cancel", role: .cancel) { renameTarget = nil }
         }
         .sheet(item: $plateSettingsTarget) { plate in
             PlateSettingsSheet(
@@ -848,236 +797,8 @@ struct PlateTabView: View {
     private var topBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 4) {
-                // Desktop order: File | undo, redo | add and arrange | gizmos.
-                Menu {
-                    Button {
-                        newProjectConfirmation = true
-                    } label: {
-                        Label("New project…", systemImage: "plus")
-                    }
-                    Button {
-                        importMode = .project
-                        importPresented = true
-                    } label: {
-                        Label("Open project…", systemImage: "folder")
-                    }
-                    Button {
-                        projectName = defaultProjectName
-                        savePresented = true
-                    } label: {
-                        Label("Save project…", systemImage: "square.and.arrow.down")
-                    }
-                    .disabled(document.scene?.objects.isEmpty != false)
-                    if let project = document.lastSavedProject {
-                        ShareLink(item: project) {
-                            Label("Share \(project.lastPathComponent)", systemImage: "square.and.arrow.up")
-                        }
-                    }
-                    Menu {
-                        if let selection = document.selection {
-                            Button {
-                                Task {
-                                    await document.exportSTL(
-                                        objectID: selection.objectID,
-                                        objectName: document.scene?
-                                            .object(id: selection.objectID)?.name ?? "object")
-                                }
-                            } label: {
-                                Label("STL (selected object)…", systemImage: "cube")
-                            }
-                        }
-                        Button {
-                            Task { await document.exportAllSTL(projectName: exportName) }
-                        } label: {
-                            Label("All objects as one STL…", systemImage: "cube.fill")
-                        }
-                        Button {
-                            Task { await document.exportEachSTL() }
-                        } label: {
-                            Label("Each object as an STL…", systemImage: "square.grid.3x3")
-                        }
-                        Button {
-                            Task { await document.export3mf(projectName: exportName) }
-                        } label: {
-                            Label("Generic 3MF…", systemImage: "shippingbox")
-                        }
-                        if let engine = environment.presets.engineForSlicing {
-                            Button {
-                                Task {
-                                    await document.exportGcode3mf(
-                                        projectName: exportName, presets: engine, bed: bed)
-                                }
-                            } label: {
-                                Label("Sliced 3MF · all plates…", systemImage: "internaldrive")
-                            }
-                            .disabled(
-                                document.scene?.objects.isEmpty != false || document.isBusy)
-                            Button {
-                                Task {
-                                    await document.exportGcode3mfCurrentPlate(
-                                        projectName: exportName, presets: engine, bed: bed)
-                                }
-                            } label: {
-                                Label("Sliced 3MF · current plate…", systemImage: "square.split.bottomthird")
-                            }
-                            .disabled(
-                                document.scene?.objects.isEmpty != false || document.isBusy)
-                        }
-                        if let export = document.lastExport {
-                            ShareLink(item: export) {
-                                Label("Share \(export.lastPathComponent)", systemImage: "square.and.arrow.up")
-                            }
-                        }
-                    } label: {
-                        Label("Export…", systemImage: "square.and.arrow.up")
-                    }
-                    .disabled(document.scene?.objects.isEmpty != false || document.isBusy)
-                    let recentProjects = EnginePaths.recentProjects()
-                    let recentModels = document.recentModels
-                    if !recentProjects.isEmpty || !recentModels.isEmpty {
-                        Menu {
-                            if !recentProjects.isEmpty {
-                                Section("Projects") {
-                                    ForEach(recentProjects, id: \.absoluteString) { url in
-                                        Button(url.deletingPathExtension().lastPathComponent) {
-                                            if document.scene?.objects.isEmpty == false {
-                                                replaceConfirmation = url
-                                            } else {
-                                                Task { await environment.openProject(url) }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            if !recentModels.isEmpty {
-                                Section("Models") {
-                                    ForEach(recentModels) { file in
-                                        Button(file.url.deletingPathExtension().lastPathComponent) {
-                                            importRecentModel(file.url)
-                                        }
-                                    }
-                                }
-                            }
-                        } label: {
-                            Label("Recent", systemImage: "clock.arrow.circlepath")
-                        }
-                    }
-                    Menu {
-                        ForEach(CameraViewPreset.allCases) { preset in
-                            Button(preset.rawValue) {
-                                document.applyCameraView(preset)
-                            }
-                        }
-                        Divider()
-                        // Desktop canvas view menu (GLCanvas3D.cpp:9205-9257):
-                        // Overhangs / Perspective / Gridlines / Labels toggles
-                        // ("Use Orthogonal View" radio items also exist at
-                        // MainFrame.cpp:3063-3064).
-                        Toggle("Perspective camera", isOn: $cameraPerspective)
-                        Toggle("Labels", isOn: $showObjectLabels)
-                        Toggle("Overhangs", isOn: $showOverhang)
-                        // Threshold as 5° steps in a submenu: iOS menus cannot
-                        // host an interactive Slider row (the menu dismisses
-                        // on first touch), so the desktop slider
-                        // (GLGizmoFdmSupports.cpp:402) becomes discrete picks.
-                        Menu {
-                            ForEach(
-                                Array(stride(from: 30, through: 85, by: 5)),
-                                id: \.self
-                            ) { degrees in
-                                Button {
-                                    overhangThresholdDegrees = Double(degrees)
-                                } label: {
-                                    if Double(degrees) == overhangThresholdDegrees {
-                                        Label("\(degrees)°", systemImage: "checkmark")
-                                    } else {
-                                        Text("\(degrees)°")
-                                    }
-                                }
-                            }
-                        } label: {
-                            Label(
-                                "Overhang threshold · \(Int(overhangThresholdDegrees))°",
-                                systemImage: "angle"
-                            )
-                        }
-                        .disabled(!showOverhang)
-                        Toggle("Gridlines", isOn: $showGridlines)
-                        Divider()
-                        Toggle("Shells + COG", isOn: $showShells)
-                        // Desktop View ▸ Assembly (AssembleView toggle) and
-                        // "Show 3D Navigator".
-                        Divider()
-                        Toggle("Assembly", isOn: $assemblyMode)
-                        Toggle("3D Navigator", isOn: $showNavigator)
-                        Divider()
-                        // Viewer quality (OrcaPad): MSAA flips the canvas'
-                        // sample count — pipelines are built per count, so
-                        // the canvas is rebuilt (see `.id(viewerMSAA)`).
-                        Toggle("MSAA (4×)", isOn: $viewerMSAA)
-                        Toggle("FPS readout", isOn: $showFPS)
-                    } label: {
-                        Label("View", systemImage: "camera")
-                    }
-                    Divider()
-                    Button {
-                        Task { await document.copySelected() }
-                    } label: {
-                        Label("Copy", systemImage: "doc.on.doc")
-                    }
-                    .disabled(document.selection == nil)
-                    .keyboardShortcut("c", modifiers: .command)
-                    Button {
-                        Task { await document.cutSelected() }
-                    } label: {
-                        Label("Cut", systemImage: "scissors")
-                    }
-                    .disabled(document.selection == nil)
-                    .keyboardShortcut("x", modifiers: .command)
-                    Button {
-                        Task {
-                            await document.pasteObject(bedCenter: bedCenter)
-                        }
-                    } label: {
-                        Label("Paste", systemImage: "clipboard")
-                    }
-                    .disabled(document.isBusy)
-                    .keyboardShortcut("v", modifiers: .command)
-                    Button {
-                        duplicateSelection()
-                    } label: {
-                        Label("Duplicate", systemImage: "plus.square.on.square")
-                    }
-                    .disabled(document.selection == nil || document.isBusy)
-                    Button(role: .destructive) {
-                        deleteSelection()
-                    } label: {
-                        Label("Delete", systemImage: "trash")
-                    }
-                    .disabled(document.selection == nil || document.isBusy)
-                    Divider()
-                    Button {
-                        objectsPresented = true
-                    } label: {
-                        Label("Objects…", systemImage: "list.bullet")
-                    }
-                    .disabled(document.scene?.objects.isEmpty != false)
-                    Divider()
-                    Button {
-                        Task { await environment.presets.checkLegacyFilaments(byUser: true) }
-                    } label: {
-                        Label("Migrate Filament Presets", systemImage: "arrow.triangle.2.circlepath")
-                    }
-                    Button {
-                        aboutPresented = true
-                    } label: {
-                        Label("About OrcaPad", systemImage: "info.circle")
-                    }
-                } label: {
-                    ChromeToolLabel(symbol: "doc", label: "File")
-                }
-                .disabled(document.isBusy)
-                Divider().frame(height: 28)
+                // Desktop order: undo, redo | add and arrange | gizmos. (File is
+                // in the top bar, the view options beside the 3D navigator.)
                 PlateActionButton(
                     symbol: "arrow.uturn.backward",
                     label: "Undo",
@@ -1085,7 +806,6 @@ struct PlateTabView: View {
                 ) {
                     Task { await document.undo() }
                 }
-                .keyboardShortcut("z", modifiers: .command)
                 PlateActionButton(
                     symbol: "arrow.uturn.forward",
                     label: "Redo",
@@ -1235,6 +955,7 @@ struct PlateTabView: View {
             .padding(.vertical, 6)
             .padding(.horizontal, 6)
         }
+        .withoutScrollEdgeEffect()
         .frame(height: 58)
         // Desktop toolbar strip: a flat bar, not a floating capsule.
         .background(DesktopTheme.barBackground, in: RoundedRectangle(cornerRadius: 9))
@@ -1243,6 +964,212 @@ struct PlateTabView: View {
                 .strokeBorder(DesktopTheme.separator, lineWidth: 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: 9))
+    }
+
+    /// Desktop canvas view menu (GLCanvas3D.cpp:9205-9257): camera presets
+    /// and what the canvas shows. Sits under the 3D navigator.
+    private var viewMenu: some View {
+        Menu {
+            ForEach(CameraViewPreset.allCases) { preset in
+                Button(preset.rawValue) {
+                    document.applyCameraView(preset)
+                }
+            }
+            Divider()
+            // Desktop canvas view menu (GLCanvas3D.cpp:9205-9257):
+            // Overhangs / Perspective / Gridlines / Labels toggles
+            // ("Use Orthogonal View" radio items also exist at
+            // MainFrame.cpp:3063-3064).
+            Toggle("Perspective camera", isOn: $cameraPerspective)
+            Toggle("Labels", isOn: $showObjectLabels)
+            Toggle("Overhangs", isOn: $showOverhang)
+            // Threshold as 5° steps in a submenu: iOS menus cannot
+            // host an interactive Slider row (the menu dismisses
+            // on first touch), so the desktop slider
+            // (GLGizmoFdmSupports.cpp:402) becomes discrete picks.
+            Menu {
+                ForEach(
+                    Array(stride(from: 30, through: 85, by: 5)),
+                    id: \.self
+                ) { degrees in
+                    Button {
+                        overhangThresholdDegrees = Double(degrees)
+                    } label: {
+                        if Double(degrees) == overhangThresholdDegrees {
+                            Label("\(degrees)°", systemImage: "checkmark")
+                        } else {
+                            Text("\(degrees)°")
+                        }
+                    }
+                }
+            } label: {
+                Label(
+                    "Overhang threshold · \(Int(overhangThresholdDegrees))°",
+                    systemImage: "angle"
+                )
+            }
+            .disabled(!showOverhang)
+            Toggle("Gridlines", isOn: $showGridlines)
+            Divider()
+            Toggle("Shells + COG", isOn: $showShells)
+            // Desktop View ▸ Assembly (AssembleView toggle) and
+            // "Show 3D Navigator".
+            Divider()
+            Toggle("Assembly", isOn: $assemblyMode)
+            Toggle("3D Navigator", isOn: $showNavigator)
+            Divider()
+            // Viewer quality (OrcaPad): MSAA flips the canvas'
+            // sample count — pipelines are built per count, so
+            // the canvas is rebuilt (see `.id(viewerMSAA)`).
+            Toggle("MSAA (4×)", isOn: $viewerMSAA)
+            Toggle("FPS readout", isOn: $showFPS)
+        } label: {
+            Image(systemName: "eye")
+                .font(.callout)
+                .frame(width: 44, height: 36)
+                .background(DesktopTheme.barBackground, in: RoundedRectangle(cornerRadius: 9))
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("View options")
+        .accessibilityIdentifier("menu.view")
+    }
+
+    // MARK: Prompts shared by the canvas and the Objects sheet
+
+    /// The object prompts (rename, clone / instances, per-object settings,
+    /// height ranges, plate name). The canvas menus and the Objects sheet
+    /// both open them, and a view under a sheet cannot present, so they are
+    /// attached to both and only the one on top is `active`.
+    fileprivate func objectPrompts(on content: some View, active: Bool) -> some View {
+        content
+        .alert("Rename", isPresented: Binding(
+            get: { active && renameTarget != nil },
+            set: { if !$0 { renameTarget = nil } }
+        )) {
+            TextField("Name", text: $renameText)
+            Button("Rename") {
+                if let target = renameTarget { rename(target, to: renameText) }
+                renameTarget = nil
+            }
+            Button("Cancel", role: .cancel) { renameTarget = nil }
+        }
+        .alert(
+            countTarget?.kind == .clones ? "Clone object" : "Number of instances",
+            isPresented: Binding(
+                get: { active && countTarget != nil },
+                set: { if !$0 { countTarget = nil } }
+            )
+        ) {
+            TextField("Count", text: $countText)
+                .keyboardType(.numberPad)
+            if let target = countTarget {
+                if target.kind == .clones {
+                    Button("Clone") { runCount(target, arrange: false) }
+                    Button("Clone and arrange") { runCount(target, arrange: true) }
+                } else {
+                    Button("Set") { runCount(target, arrange: false) }
+                }
+            }
+            Button("Cancel", role: .cancel) { countTarget = nil }
+        }
+        .sheet(item: gated($settingsTarget, active)) { target in
+            ObjectSettingsSheet(
+                objectID: target.objectID,
+                volumeID: target.volumeID,
+                title: target.title,
+                preselectKey: target.preselectKey
+            )
+        }
+        .sheet(item: gated($heightRangesTarget, active)) { target in
+            HeightRangesSheet(
+                objectID: target.objectID,
+                objectName: target.objectName,
+                zSpan: target.zSpan,
+                loadRanges: {
+                    await document.heightRanges(objectID: target.objectID)
+                }
+            )
+        }
+        .sheet(isPresented: Binding(
+            get: { active && parameterTablePresented },
+            set: { if !$0 { parameterTablePresented = false } }
+        )) {
+            ParameterTableView()
+        }
+        .alert("Plate name", isPresented: Binding(
+            get: { active && plateRenameTarget != nil },
+            set: { if !$0 { plateRenameTarget = nil } }
+        )) {
+            TextField("Name", text: $plateRenameText)
+            Button("Rename") {
+                if let id = plateRenameTarget {
+                    let name = plateRenameText
+                    Task { await document.renamePlate(id, to: name) }
+                }
+                plateRenameTarget = nil
+            }
+            Button("Cancel", role: .cancel) { plateRenameTarget = nil }
+        }
+    }
+
+    private func gated<Item>(_ item: Binding<Item?>, _ active: Bool) -> Binding<Item?> {
+        Binding(get: { active ? item.wrappedValue : nil }, set: { item.wrappedValue = $0 })
+    }
+
+    private func rename(_ target: RenameTarget, to name: String) {
+        Task {
+            switch target {
+            case .object(let objectID):
+                await document.rename(objectID, to: name)
+            case .volume(let objectID, let volumeID):
+                await document.renameVolume(volumeID, to: name, objectID: objectID)
+            }
+        }
+    }
+
+    /// Runs an action whose sheet or picker belongs to the plate. From the
+    /// Objects sheet, that sheet has to be gone first.
+    private func presentOnPlate(_ action: @escaping @MainActor () -> Void) {
+        guard objectsPresented else {
+            action()
+            return
+        }
+        objectsPresented = false
+        Task {
+            do {
+                try await Task.sleep(for: .milliseconds(450))
+            } catch {
+                return // cancelled: nothing to present
+            }
+            action()
+        }
+    }
+
+    /// File menu and shortcuts: what this page presents for them. The short
+    /// wait lets the page (and the closing menu) settle first.
+    private func presentPlateRequest() async {
+        guard let request = environment.plateRequest else { return }
+        do {
+            try await Task.sleep(for: .milliseconds(200))
+        } catch {
+            return // replaced by a newer request
+        }
+        environment.plateRequest = nil
+        switch request {
+        case .openProject:
+            importMode = .project
+            importPresented = true
+        case .saveProject:
+            projectName = defaultProjectName
+            savePresented = true
+        case .importModel:
+            importMode = .model
+            importPresented = true
+        case .importZip:
+            zipImportPresented = true
+        case .objects:
+            objectsPresented = true
+        }
     }
 
     // MARK: Canvas context menu (long press / secondary click)
@@ -1567,6 +1494,27 @@ struct PlateTabView: View {
             .keyboardShortcut("y", modifiers: .command)
         Button("Select all") { document.selectAll() }
             .keyboardShortcut("a", modifiers: .command)
+        Button("Cut") { Task { await document.cutSelected() } }
+            .keyboardShortcut("x", modifiers: .command)
+        Button("Copy") { Task { await document.copySelected() } }
+            .keyboardShortcut("c", modifiers: .command)
+        Button("Paste") { Task { await document.pasteObject(bedCenter: bedCenter) } }
+            .keyboardShortcut("v", modifiers: .command)
+        // Instances and rotation (desktop +, -, PageUp, PageDown).
+        Button("Add instance", action: duplicateSelection)
+            .keyboardShortcut("+", modifiers: [])
+        Button("Remove instance", action: removeInstance)
+            .keyboardShortcut("-", modifiers: [])
+        Button("Rotate 45° counterclockwise") {
+            Task { await document.rotateSelected(axis: .z, degrees: 45) }
+        }
+        .keyboardShortcut(.pageUp, modifiers: [])
+        Button("Rotate 45° clockwise") {
+            Task { await document.rotateSelected(axis: .z, degrees: -45) }
+        }
+        .keyboardShortcut(.pageDown, modifiers: [])
+        Button("Show object labels") { showObjectLabels.toggle() }
+            .keyboardShortcut("e", modifiers: .command)
         // Gizmos (desktop M/R/S/F/C/U/E/Y; P/H pick the painter layers).
         Button("Gizmo move") { gizmoMode = .move }
             .keyboardShortcut("m", modifiers: [])
@@ -1586,6 +1534,18 @@ struct PlateTabView: View {
             .keyboardShortcut("e", modifiers: [])
         Button("Gizmo assemble") { assemblyMode.toggle() }
             .keyboardShortcut("y", modifiers: [])
+        Button("Paint supports") {
+            gizmoMode = .paint
+            document.selectPaintLayer(.support)
+        }
+        .keyboardShortcut("l", modifiers: [])
+        Button("Paint color") {
+            gizmoMode = .paint
+            document.selectPaintLayer(.mmu)
+        }
+        .keyboardShortcut("n", modifiers: [])
+        Button("Add text") { textPresented = true }
+            .keyboardShortcut("t", modifiers: [])
         Button("Paint seam") {
             gizmoMode = .paint
             document.selectPaintLayer(.seam)
@@ -1649,6 +1609,14 @@ struct PlateTabView: View {
         .keyboardShortcut("v", modifiers: [])
     }
 
+    /// Desktop "-": one instance fewer, never the last one.
+    private func removeInstance() {
+        guard let selection = document.selection,
+              let object = document.scene?.object(id: selection.objectID),
+              object.instances.count > 1 else { return }
+        Task { await document.deleteInstance(selection.instanceID, of: object.id) }
+    }
+
     private func arrangeFromKeyboard() {
         guard let engine = environment.presets.engineForSlicing,
               document.scene?.objects.isEmpty != true, !document.isBusy else { return }
@@ -1691,11 +1659,7 @@ struct PlateTabView: View {
         max(Double(bed.size.x), Double(bed.size.y)) * 0.1
     }
 
-    private var defaultProjectName: String {
-        let first = document.scene?.objects.first?.name ?? ""
-        let base = (first as NSString).deletingPathExtension
-        return base.isEmpty ? "OrcaPad project" : base
-    }
+    private var defaultProjectName: String { environment.defaultProjectName }
 
     /// Units-formatted distance for the 3D midpoint label (MeasurePanel
     /// applies the same conversion to its rows).
@@ -1712,29 +1676,6 @@ struct PlateTabView: View {
         document.selection.flatMap { id in
             document.scene?.object(id: id.objectID)?.name
         } ?? "object"
-    }
-
-    /// The export file base name: the project name field or the first
-    /// object's name (the existing export call sites' shared rule).
-    private var exportName: String {
-        projectName.isEmpty ? defaultProjectName : projectName
-    }
-
-    /// Recent-models re-import (File menu ▸ Recent ▸ Models): the normal
-    /// import path, bed-centered on the current plate.
-    private func importRecentModel(_ url: URL) {
-        Task {
-            if !document.isReady {
-                await environment.bootstrap()
-            }
-            guard document.isReady else { return }
-            let bedCenter = document.currentPlateCenter
-                ?? environment.presets.printVolume.map {
-                    SIMD2<Double>($0.centerX, $0.centerY)
-                }
-                ?? .zero
-            await document.importModel(from: url, bedCenter: bedCenter)
-        }
     }
 
     /// Board §wave-b/5: publishes per-object hulls to the renderer's
@@ -1928,83 +1869,7 @@ struct PlateTabView: View {
                     }
                 }
             }
-            .alert("Rename", isPresented: Binding(
-                get: { renameTarget != nil },
-                set: { if !$0 { renameTarget = nil } }
-            )) {
-                TextField("Name", text: $renameText)
-                Button("Rename") {
-                    if let target = renameTarget {
-                        let name = renameText
-                        Task {
-                            switch target {
-                            case .object(let objectID):
-                                await document.rename(objectID, to: name)
-                            case .volume(let objectID, let volumeID):
-                                await document.renameVolume(
-                                    volumeID, to: name, objectID: objectID
-                                )
-                            }
-                        }
-                    }
-                    renameTarget = nil
-                }
-                Button("Cancel", role: .cancel) { renameTarget = nil }
-            }
-            .alert(
-                countTarget?.kind == .clones ? "Clone object" : "Number of instances",
-                isPresented: Binding(
-                    get: { countTarget != nil },
-                    set: { if !$0 { countTarget = nil } }
-                )
-            ) {
-                TextField("Count", text: $countText)
-                    .keyboardType(.numberPad)
-                if let target = countTarget {
-                    if target.kind == .clones {
-                        Button("Clone") { runCount(target, arrange: false) }
-                        Button("Clone and arrange") { runCount(target, arrange: true) }
-                    } else {
-                        Button("Set") { runCount(target, arrange: false) }
-                    }
-                }
-                Button("Cancel", role: .cancel) { countTarget = nil }
-            }
-            .sheet(item: $settingsTarget) { target in
-                ObjectSettingsSheet(
-                    objectID: target.objectID,
-                    volumeID: target.volumeID,
-                    title: target.title,
-                    preselectKey: target.preselectKey
-                )
-            }
-            .sheet(item: $heightRangesTarget) { target in
-                HeightRangesSheet(
-                    objectID: target.objectID,
-                    objectName: target.objectName,
-                    zSpan: target.zSpan,
-                    loadRanges: {
-                        await document.heightRanges(objectID: target.objectID)
-                    }
-                )
-            }
-            .sheet(isPresented: $parameterTablePresented) {
-                ParameterTableView()
-            }
-            .alert("Plate name", isPresented: Binding(
-                get: { plateRenameTarget != nil },
-                set: { if !$0 { plateRenameTarget = nil } }
-            )) {
-                TextField("Name", text: $plateRenameText)
-                Button("Rename") {
-                    if let id = plateRenameTarget {
-                        let name = plateRenameText
-                        Task { await document.renamePlate(id, to: name) }
-                    }
-                    plateRenameTarget = nil
-                }
-                Button("Cancel", role: .cancel) { plateRenameTarget = nil }
-            }
+            .modifier(ObjectPrompts(host: self, active: objectsPresented))
             .confirmationDialog(
                 "Delete all objects?",
                 isPresented: $deleteAllConfirmation,
@@ -2159,7 +2024,7 @@ extension PlateTabView {
             }
             .disabled(object.modelParts.isEmpty)
             Button {
-                cutPresented = true
+                presentOnPlate { cutPresented = true }
             } label: {
                 Label("Cut\u{2026}", systemImage: "square.split.bottomthird")
             }
@@ -2280,13 +2145,13 @@ extension PlateTabView {
             // Desktop Simplify gizmo + "Subdivision mesh" (ABI v40): mesh
             // operations on the SELECTED object (like Cut above).
             Button {
-                simplifyPresented = true
+                presentOnPlate { simplifyPresented = true }
             } label: {
                 Label("Simplify…", systemImage: "arrow.down.right.and.arrow.up.left")
             }
             .disabled(document.selection == nil || document.isBusy)
             Button {
-                subdivideConfirmation = true
+                presentOnPlate { subdivideConfirmation = true }
             } label: {
                 Label("Subdivide", systemImage: "plus.rectangle.on.rectangle")
             }
@@ -2355,7 +2220,7 @@ extension PlateTabView {
                 .disabled(document.isBusy)
             }
             Button {
-                replaceFileTarget = object.id
+                presentOnPlate { replaceFileTarget = object.id }
             } label: {
                 Label("Replace 3D file…", systemImage: "doc.badge.arrow.up")
             }
@@ -2424,8 +2289,10 @@ extension PlateTabView {
             }
             Divider()
             Button("From file…") {
-                importMode = .volume(role: role, objectID: object.id)
-                importPresented = true
+                presentOnPlate {
+                    importMode = .volume(role: role, objectID: object.id)
+                    importPresented = true
+                }
             }
         } label: {
             Label("Add \(role.label.lowercased())", systemImage: "plus.square.on.square")
@@ -2538,6 +2405,16 @@ extension PlateTabView {
                 preselectKey: key
             )
         }
+    }
+}
+
+/// See PlateTabView.objectPrompts.
+private struct ObjectPrompts: ViewModifier {
+    let host: PlateTabView
+    let active: Bool
+
+    func body(content: Content) -> some View {
+        host.objectPrompts(on: content, active: active)
     }
 }
 
@@ -3304,6 +3181,7 @@ private struct PlateBar: View {
             .padding(6)
             .background(.ultraThinMaterial, in: Capsule())
         }
+        .withoutScrollEdgeEffect()
         .frame(height: 44)
     }
 
@@ -3317,8 +3195,9 @@ private struct PlateBar: View {
                     Image(systemName: "lock.fill")
                         .font(.caption2)
                 }
-                Text("\(plate.index + 1)")
-                    .font(.callout.weight(current ? .bold : .regular).monospacedDigit())
+                Text(plate.name.isEmpty ? "Plate \(plate.index + 1)" : plate.name)
+                    .lineLimit(1)
+                    .font(.footnote.weight(current ? .bold : .regular).monospacedDigit())
                 if plate.objectCount > 0 {
                     Text("· \(plate.objectCount)")
                         .font(.caption2.monospacedDigit())
@@ -3947,6 +3826,9 @@ private struct NumericField: View {
             HStack(spacing: 4) {
                 TextField(label, text: $draft)
                     .onSubmit(submit)
+                    // (Not on removal: the panel may be gone because
+                    // something else is selected now.)
+                    .commitsOnBlur(whenRemoved: false, submit)
                     .keyboardType(.numbersAndPunctuation)
                     .font(.callout.monospaced())
                     .frame(maxWidth: .infinity, minHeight: 34)

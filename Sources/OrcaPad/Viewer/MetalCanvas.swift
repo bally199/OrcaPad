@@ -48,7 +48,7 @@ struct SceneSync {
     /// Bed gridlines (desktop "Gridlines", GLCanvas3D.cpp:9245).
     var showGridlines = true
     /// FPS readout in the renderer status line (OrcaPad quality option).
-    var showFPS = true
+    var showFPS = false
     /// View-hidden objects (desktop Hide/Show, view-only): the renderer
     /// skips these objects' instances in every draw and pick path.
     var hiddenObjectIDs: Set<ObjectID> = []
@@ -174,12 +174,7 @@ struct MetalCanvas: UIViewRepresentable {
         let view = MTKView(frame: .zero, device: MTLCreateSystemDefaultDevice())
         view.depthStencilPixelFormat = .depth32Float
         view.sampleCount = msaa ? 4 : 1
-        view.clearColor = MTLClearColor(
-            red: 0.075,
-            green: 0.078,
-            blue: 0.093,
-            alpha: 1
-        )
+        view.clearColor = DesktopTheme.canvasClearColor
         view.isPaused = false
         view.enableSetNeedsDisplay = false
         view.preferredFramesPerSecond = 60

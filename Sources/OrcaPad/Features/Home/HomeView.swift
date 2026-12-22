@@ -43,6 +43,7 @@ struct HomeView: View {
                         .background(DesktopTheme.panelBackground)
                     Rectangle().fill(DesktopTheme.separator).frame(width: 1)
                     ScrollView { mainColumn.padding(24) }
+                        .withoutScrollEdgeEffect()
                 }
             } else {
                 ScrollView {

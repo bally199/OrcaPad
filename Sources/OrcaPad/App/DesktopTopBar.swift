@@ -3,27 +3,31 @@
 
 import SwiftUI
 
-/// The desktop application's top bar: one row of page tabs
+/// The desktop application's top bar: the File menu, one row of page tabs
 /// (Home / Prepare / Preview / Device), the selected one underlined in the
-/// accent colour, and the Slice action on the right. Replaces the
-/// phone-style bottom tab bar.
-struct DesktopTopBar: View {
+/// accent colour, and the Slice / Print actions on the right.
+struct DesktopTopBar<Leading: View>: View {
     @Binding var selection: AppTab
-    @Environment(AppEnvironment.self) private var environment
+    let onPrint: () -> Void
+    @ViewBuilder let leading: Leading
+
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
         HStack(spacing: 0) {
+            leading
             ForEach(AppTab.allCases, id: \.self) { tab in
                 Button {
                     selection = tab
                 } label: {
                     Text(tab.title)
                         .font(.subheadline.weight(selection == tab ? .semibold : .regular))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                         .foregroundStyle(
                             selection == tab ? DesktopTheme.accentText : Color.white.opacity(0.78)
                         )
-                        .padding(.horizontal, sizeClass == .regular ? 18 : 10)
+                        .padding(.horizontal, sizeClass == .regular ? 18 : 6)
                         .frame(height: DesktopTheme.topBarHeight)
                         .overlay(alignment: .bottom) {
                             Rectangle()
@@ -34,47 +38,16 @@ struct DesktopTopBar: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(selection == tab ? .isSelected : [])
+                .accessibilityIdentifier("tab.\(tab.rawValue)")
             }
             Spacer(minLength: 4)
-            TopBarSliceButton()
-                .padding(.trailing, sizeClass == .regular ? 0 : 4)
-            if sizeClass == .regular {
-                printButton
-            }
+            TopBarActions(onPrint: onPrint)
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, sizeClass == .regular ? 8 : 4)
         .frame(maxWidth: .infinity)
         .background(DesktopTheme.barBackground.ignoresSafeArea(edges: .top))
         .overlay(alignment: .bottom) {
             Rectangle().fill(DesktopTheme.separator).frame(height: 1)
         }
-    }
-
-    /// Desktop "Print plate": available once the plate is sliced; opens the
-    /// Device page's send sheet for the selected printer. (Compact width has
-    /// no room for it beside Slice; Device ▸ Send is the same action.)
-    private var printButton: some View {
-        let ready = environment.slicing.lastOutcome?.outputURL != nil
-            && !environment.slicing.isSlicing
-        return Button {
-            environment.printRequested = true
-            selection = .device
-        } label: {
-            Text("Print plate")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Color.white.opacity(0.9))
-                .padding(.horizontal, 18)
-                .frame(height: 36)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 7)
-                        .strokeBorder(Color.white.opacity(0.35), lineWidth: 1)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 7))
-        }
-        .buttonStyle(.plain)
-        .disabled(!ready)
-        .opacity(ready ? 1 : 0.45)
-        .padding(.leading, 8)
-        .padding(.trailing, 4)
     }
 }

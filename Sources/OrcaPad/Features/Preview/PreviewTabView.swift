@@ -75,6 +75,8 @@ struct PreviewTabView: View {
                 viewer
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(DesktopTheme.canvasClear.ignoresSafeArea())
         .task(id: environment.slicing.lastOutcome?.jobID) {
             guard let outcome = environment.slicing.lastOutcome,
                   consumedSliceJob != outcome.jobID else { return }
@@ -349,7 +351,7 @@ struct PreviewTabView: View {
     }
 
     /// Up/down step the layer range (Shift = ×5), left/right step the
-    /// in-layer move scrubber, "1" toggles one-layer mode — all through
+    /// in-layer move scrubber, L toggles one-layer mode, C the G-code window — all through
     /// the same store setters the on-screen sliders write.
     @ViewBuilder
     private var keyboardShortcuts: some View {
@@ -370,9 +372,9 @@ struct PreviewTabView: View {
         Button("Move forward ×5", action: { scrubMoves(5) })
             .keyboardShortcut(.rightArrow, modifiers: .shift)
         Button("One layer mode", action: { store.oneLayerMode.toggle() })
-            .keyboardShortcut("1", modifiers: [])
+            .keyboardShortcut("l", modifiers: [])
         Button("G-code window", action: { lineWindowPresented.toggle() })
-            .keyboardShortcut("g", modifiers: [])
+            .keyboardShortcut("c", modifiers: [])
     }
 
     /// Translates the visible layer band (top handle first, span kept);
@@ -506,9 +508,15 @@ struct PreviewTabView: View {
             .padding(.vertical, 6)
             .padding(.horizontal, 6)
         }
+        .withoutScrollEdgeEffect()
         .frame(height: 58)
-        .background(.ultraThinMaterial, in: Capsule())
-        .clipShape(Capsule())
+        // Same flat strip as the Prepare toolbar.
+        .background(DesktopTheme.barBackground, in: RoundedRectangle(cornerRadius: 9))
+        .overlay(
+            RoundedRectangle(cornerRadius: 9)
+                .strokeBorder(DesktopTheme.separator, lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 9))
     }
 
     private func barToggle(
