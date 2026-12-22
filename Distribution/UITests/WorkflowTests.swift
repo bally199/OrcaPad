@@ -72,7 +72,10 @@ final class WorkflowTests: XCTestCase {
         let layerHeight = app.textFields["setting.layer_height"]
         XCTAssertTrue(layerHeight.waitForExistence(timeout: 20))
         replaceText(layerHeight, with: "0.28")
+        settle(1)
         shot("setting-typed")
+        XCTAssertEqual(layerHeight.value as? String, "0.28")
+        XCTAssertTrue(layerHeight.isHittable, "the keyboard covers the field being edited")
         let slice = app.buttons["action.slice"]
         waitUntilEnabled(slice, 20)
         slice.tap()
@@ -119,9 +122,9 @@ final class WorkflowTests: XCTestCase {
         // Process ▸ Objects.
         if !isPad { swipePanelUp() }
         app.buttons["Objects"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["Add setting"].waitForExistence(timeout: 20))
-        settle(1)
+        settle(2)
         shot("objects")
+        XCTAssertTrue(app.buttons["Add setting"].waitForExistence(timeout: 20))
     }
 
     // MARK: Steps
@@ -167,12 +170,9 @@ final class WorkflowTests: XCTestCase {
     }
 
     private func replaceText(_ field: XCUIElement, with text: String) {
+        // A number field starts with its value selected: typing replaces it.
         field.tap()
-        let old = (field.value as? String) ?? ""
-        // The caret lands where the tap did: clear both sides of it.
-        field.typeText(XCUIKeyboardKey.rightArrow.rawValue)
-        field.typeText(String(repeating: XCUIKeyboardKey.rightArrow.rawValue, count: old.count))
-        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count))
+        settle(1)
         field.typeText(text)
     }
 

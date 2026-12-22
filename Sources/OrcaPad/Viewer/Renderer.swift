@@ -898,10 +898,41 @@ final class Renderer: NSObject, MTKViewDelegate {
     }
 
     private static let objectColor = SIMD4<Float>(0.96, 0.52, 0.11, 1)
-    private static let selectedColor = SIMD4<Float>(0.16, 0.80, 0.95, 1)
-    /// Selection-outline shell (brighter than the selection tint so it
-    /// reads against both the object and the dark background).
-    private static let outlineColor = SIMD4<Float>(0.42, 0.93, 1.0, 1)
+    /// Desktop selection: the object keeps its colour, 1.25 times lighter in
+    /// HSL (GLVolume::brighten_color), inside a light outline, or a dark one
+    /// around a bright colour (gouraud.fs getBackfaceColor).
+    private static func brightened(_ color: SIMD4<Float>) -> SIMD4<Float> {
+        let high = max(color.x, color.y, color.z)
+        let low = min(color.x, color.y, color.z)
+        let lightness = (high + low) / 2
+        let target = min(lightness * 1.25, 1)
+        guard high > low else { return SIMD4(target, target, target, color.w) }
+        // Hue and saturation stay; only the chroma range around the new
+        // lightness changes.
+        let range = 1 - abs(2 * lightness - 1)
+        let scale = range > 0 ? (1 - abs(2 * target - 1)) / range : 0
+        func channel(_ value: Float) -> Float { target + (value - lightness) * scale }
+        return SIMD4(channel(color.x), channel(color.y), channel(color.z), color.w)
+    }
+
+    private static func outlineColor(around color: SIMD4<Float>) -> SIMD4<Float> {
+        let brightness = 0.2126 * color.x + 0.7152 * color.y + 0.0722 * color.z
+        return brightness > 0.75
+            ? SIMD4(0.11, 0.165, 0.208, 1) : SIMD4(0.988, 0.988, 0.988, 1)
+    }
+
+    /// An instance's colour before plate dimming.
+    private func displayColor(
+        extruder: Int, printable: Bool, selected: Bool
+    ) -> SIMD4<Float> {
+        var color = Renderer.objectColor
+        if !printable {
+            color = Renderer.unprintableColor
+        } else if extruder >= 1, extruder <= filamentColors.count {
+            color = filamentColors[extruder - 1]
+        }
+        return selected ? Renderer.brightened(color) : color
+    }
     /// Desktop draws non-printable instances greyed out.
     private static let unprintableColor = SIMD4<Float>(0.42, 0.42, 0.44, 1)
     /// Selected volume/part highlight (desktop GLVolume selection tint).
@@ -2102,13 +2133,18 @@ final class Renderer: NSObject, MTKViewDelegate {
             where obj.indexCount > 0 && !hiddenObjectIDs.contains(obj.objectID) {
                 encoder.setVertexBuffer(obj.vb, offset: 0, index: 0)
                 for inst in obj.instances where inst.selected {
-                    // A mirrored (left-handed) matrix flips winding: cull the
-                    // other face set so the shell stays a halo.
-                    encoder.setCullMode(inst.mirrored ? .back : .front)
+                    // Only the shell's far side may draw. Meshes wind
+                    // counter-clockwise, which Metal calls "back": culling
+                    // those drops the near side, which would otherwise cover
+                    // the object. A mirrored matrix flips the winding.
+                    encoder.setCullMode(inst.mirrored ? .front : .back)
                     let outlineModel = assemblyOverrides[inst.instanceID] ?? inst.model
                     outlineUniforms.mvp = viewProj * outlineModel
                     outlineUniforms.model = outlineModel
-                    outlineUniforms.color = Renderer.outlineColor
+                    outlineUniforms.color = Renderer.outlineColor(
+                        around: displayColor(
+                            extruder: Int(inst.extruder), printable: inst.printable,
+                            selected: true))
                     outlineUniforms.width = obj.outlineWidth
                     var ou = outlineUniforms
                     encoder.setVertexBytes(
@@ -2137,12 +2173,9 @@ final class Renderer: NSObject, MTKViewDelegate {
                 let model = assemblyOverrides[inst.instanceID] ?? inst.model
                 cubeUniforms.mvp = viewProj * model
                 cubeUniforms.model = model
-                var color = inst.selected ? Renderer.selectedColor
-                    : (inst.printable ? Renderer.objectColor : Renderer.unprintableColor)
-                if !inst.selected, inst.printable,
-                   inst.extruder >= 1, inst.extruder <= filamentColors.count {
-                    color = filamentColors[inst.extruder - 1]
-                }
+                var color = displayColor(
+                    extruder: Int(inst.extruder), printable: inst.printable,
+                    selected: inst.selected)
                 if inst.plate != currentPlateIndex {
                     // inactive plate: clearly visible but faded (alpha blend
                     // would need the blend pipeline; darken toward bg)

@@ -74,6 +74,15 @@ struct ObjectSettingsSheet: View {
 
     private var overridesList: some View {
         List {
+            // In the sidebar the rows sit on the panel colour.
+            Group { overrideSections }
+                .listRowBackground(embedded ? DesktopTheme.panelBackground : nil)
+        }
+        .withoutScrollEdgeEffect()
+    }
+
+    @ViewBuilder
+    private var overrideSections: some View {
             if let loadFailure {
                 Section {
                     Label(loadFailure, systemImage: "exclamationmark.triangle")
@@ -114,7 +123,9 @@ struct ObjectSettingsSheet: View {
             } header: {
                 Text("Overrides")
             } footer: {
-                Text("Tap the reset arrow to remove an override. Changes are undoable.")
+                if !embedded {
+                    Text("Tap the reset arrow to remove an override. Changes are undoable.")
+                }
             }
             // Desktop object-level "Flush options" (PrintObjectConfig
             // booleans): object settings only — parts override

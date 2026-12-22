@@ -4033,7 +4033,7 @@ struct ChromeToolLabel: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
         }
-        .frame(minWidth: 52, minHeight: 40)
+        .frame(minWidth: 44, minHeight: 40)
         .contentShape(Rectangle())
     }
 }

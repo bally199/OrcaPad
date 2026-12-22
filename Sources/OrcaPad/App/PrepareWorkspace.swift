@@ -14,6 +14,7 @@ import SwiftUI
 struct PrepareWorkspace: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var panelLevel: PanelLevel = .half
+    private var keyboard: SidebarKeyboard { .shared }
 
     /// Compact-width panel heights (collapsed shows only the handle).
     enum PanelLevel: CaseIterable {
@@ -50,14 +51,29 @@ struct PrepareWorkspace: View {
         WorkspaceLayout(
             regular: isRegular,
             sidebarWidth: DesktopTheme.sidebarWidth,
-            panelFraction: panelLevel.fraction,
+            // Typing on a phone: the keyboard leaves room for the settings
+            // or the plate, not both.
+            panelFraction: keyboard.isEditing ? 1 : panelLevel.fraction,
             panelMinimum: Self.handleHeight
         ) {
             sidebar
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                    keyboard.sidebarFrame = $0
+                }
             PlateTabView()
+                // The keyboard slides over the plate instead of squeezing it.
+                .ignoresSafeArea(isRegular && keyboard.isEditing ? .keyboard : [], edges: .bottom)
+                .opacity(!isRegular && keyboard.isEditing ? 0 : 1)
         }
         .background(DesktopTheme.canvasBackground)
         .animation(.snappy, value: panelLevel)
+        .onReceive(NotificationCenter.default.publisher(
+            for: UIResponder.keyboardWillShowNotification)) { keyboard.keyboardWillShow($0) }
+        .onReceive(NotificationCenter.default.publisher(
+            for: UIResponder.keyboardDidShowNotification)) { _ in keyboard.keyboardDidShow() }
+        .onReceive(NotificationCenter.default.publisher(
+            for: UIResponder.keyboardWillHideNotification)) { _ in keyboard.keyboardWillHide() }
+        .modifier(SelectsNumbersOnFocus())
     }
 
     private var sidebar: some View {

@@ -5628,6 +5628,13 @@ static void test_gcode_toolpath(const std::string &dir) {
         total += layer.segment_count;
     }
     CHECK_EQ(total, toolpath.segment_count);
+    // every layer has a height, rising to the last one: ticks attach to it
+    bool heights_ok = true;
+    for (uint32_t i = 0; i < toolpath.layer_count; ++i) {
+        const float z = toolpath.layers[i].z;
+        if (!(z > 0.0f) || (i > 0 && z < toolpath.layers[i - 1].z)) heights_ok = false;
+    }
+    CHECK(heights_ok);
     for (uint32_t i = 0; i < toolpath.segment_count; ++i) {
         const orca_tp_segment &segment = toolpath.segments[i];
         if (segment.move_type == 10) extrusion_seen = true;

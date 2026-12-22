@@ -7448,7 +7448,10 @@ orca_result orca_gcode_toolpath(orca_gcode *gcode,
                                     "layer id exceeds ABI range");
             }
             // Layers are keyed by the engine's layer_id (z can climb within a
-            // layer — spiral vase); the layer record carries its first z.
+            // layer — spiral vase). The engine fills print_z only from the tags
+            // of Bambu and belt printers; for all others the layer's height is
+            // where its last extrusion lies, as in the desktop viewer
+            // (libvgcode Layers::update).
             if (!layer_open || move.layer_id != open_layer_id) {
                 if (layer_open) ++layer_index;
                 open_layer_id = move.layer_id;
@@ -7458,6 +7461,12 @@ orca_result orca_gcode_toolpath(orca_gcode *gcode,
                 toolpath.layers[layer_index].segment_count = 0;
                 toolpath.layers[layer_index].time_seconds = 0.0f;
                 layer_open = true;
+            }
+            if (move.print_z > 0.0f) {
+                toolpath.layers[layer_index].z = move.print_z;
+            } else if (move.type == Slic3r::EMoveType::Extrude &&
+                       move.extrusion_role != Slic3r::erCustom) {
+                toolpath.layers[layer_index].z = move.position.z();
             }
             const auto &previous = moves[i - 1].position;
             orca_tp_segment &segment = toolpath.segments[out];

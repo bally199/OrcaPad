@@ -12,7 +12,10 @@ import UniformTypeIdentifiers
 struct PreviewTabView: View {
     @Environment(AppEnvironment.self) private var environment
     @State private var store = GcodePreviewStore()
-    @State private var showLegend = false
+    /// Shown from the start like the desktop's, where it does not cover the
+    /// model; nil until the person decides.
+    @State private var legendChoice: Bool?
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var frameRequest = 0
     @State private var openPresented = false
     /// Last slice job consumed: tab re-appearance must not override an
@@ -167,6 +170,8 @@ struct PreviewTabView: View {
         }
     }
 
+    private var showLegend: Bool { legendChoice ?? isRegular }
+
     /// The print height the next tick lands at: the current upper layer's z.
     private var tickHeight: Double? {
         guard let layer = store.layer(at: store.upperLayer), layer.z > 0 else { return nil }
@@ -309,8 +314,10 @@ struct PreviewTabView: View {
                     .padding(.top, 8)
                 if showLegend {
                     legend
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 12)
+                        // Desktop corner, clear of the layer slider's labels.
+                        .frame(maxWidth: .infinity, alignment: isRegular ? .trailing : .leading)
+                        .padding(.leading, 12)
+                        .padding(.trailing, isRegular ? 112 : 12)
                 }
                 Spacer()
             }
@@ -461,7 +468,7 @@ struct PreviewTabView: View {
                     store.oneLayerMode.toggle()
                 }
                 barToggle("list.bullet.rectangle", "Legend", showLegend) {
-                    showLegend.toggle()
+                    legendChoice = !showLegend
                 }
                 Button {
                     frameRequest += 1
@@ -533,8 +540,27 @@ struct PreviewTabView: View {
         .buttonStyle(.plain)
     }
 
+    private var isRegular: Bool { sizeClass == .regular }
+
+    /// Desktop's move slider with the layer controls beside it; on a narrow
+    /// screen the slider gets a row of its own.
     private var bottomPanel: some View {
-        HStack(spacing: 10) {
+        let layout = isRegular
+            ? AnyLayout(HStackLayout(spacing: 10))
+            : AnyLayout(VStackLayout(spacing: 6))
+        return layout {
+            HStack(spacing: 10) { moveSlider }
+            HStack(spacing: 10) { layerControls }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .padding(.horizontal, 12)
+        .padding(.bottom, 8)
+    }
+
+    @ViewBuilder
+    private var moveSlider: some View {
             Image(systemName: "point.topleft.down.to.point.bottomright.curvepath")
                 .foregroundStyle(.secondary)
             Slider(
@@ -545,9 +571,13 @@ struct PreviewTabView: View {
                 in: 0...Double(max(store.topLayerSegmentCount, 1)),
                 step: 1
             )
+    }
+
+    @ViewBuilder
+    private var layerControls: some View {
             // Bounded readouts: shrink to fit, never wrap or squeeze
             // neighbors (global text rule).
-            VStack(alignment: .trailing, spacing: 1) {
+            VStack(alignment: isRegular ? .trailing : .leading, spacing: 1) {
                 Text("\(store.topLayerProgress)/\(store.topLayerSegmentCount) moves")
                 Text("~\(Int(store.remainingSeconds / 60)) min after layer \(store.upperLayer + 1)")
             }
@@ -555,7 +585,8 @@ struct PreviewTabView: View {
             .foregroundStyle(.secondary)
             .lineLimit(1)
             .minimumScaleFactor(0.6)
-            .frame(minWidth: 150, alignment: .trailing)
+            .frame(minWidth: isRegular ? 150 : 0, alignment: isRegular ? .trailing : .leading)
+            if !isRegular { Spacer(minLength: 0) }
             // Desktop layer ticks: custom G-code at the top visible layer.
             // One editor for every kind (add and edit-in-place), plus the
             // reusable template snippets.
@@ -613,12 +644,6 @@ struct PreviewTabView: View {
                 Button("Go", action: jumpToLayer)
                     .buttonStyle(.borderless)
             }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
-        .padding(.horizontal, 12)
-        .padding(.bottom, 8)
     }
 
     // MARK: Legend
@@ -746,7 +771,7 @@ struct PreviewTabView: View {
                         let weight = stats.densityGCm3 > 0
                             ? String(format: " · %.1f g", stats.weightG) : ""
                         let cost = stats.costPerKG > 0 && stats.weightG > 0
-                            ? String(format: " · %.2f €", stats.weightG / 1000 * Double(stats.costPerKG))
+                            ? String(format: " · %.2f", stats.weightG / 1000 * Double(stats.costPerKG))
                             : ""
                         Text("T\(index): \(length)\(weight)\(cost)")
                             .font(.caption2.monospaced())
@@ -954,7 +979,7 @@ private struct PreviewSummarySheet: View {
                     Text(String(format: "%.1f g", stats.weightG))
                 }
                 if stats.costPerKG > 0 && stats.weightG > 0 {
-                    Text(String(format: "%.2f €", stats.weightG / 1000 * Double(stats.costPerKG)))
+                    Text(String(format: "%.2f", stats.weightG / 1000 * Double(stats.costPerKG)))
                 }
             }
             .font(.callout.monospacedDigit())
@@ -975,7 +1000,7 @@ private struct PreviewSummarySheet: View {
                 Text(String(format: "%.1f g", weight))
             }
             if store.extruderStats.contains(where: { $0.costPerKG > 0 && $0.weightG > 0 }) {
-                Text(String(format: "%.2f €", cost))
+                Text(String(format: "%.2f", cost))
             }
         }
         .font(.callout.monospacedDigit().weight(.semibold))

@@ -137,6 +137,8 @@ struct PrepareTabView: View {
     // MARK: Editor
 
     private var isRegular: Bool { sizeClass == .regular }
+    /// The keyboard is up for a field here: the fixed blocks make way.
+    private var typesInSidebar: Bool { isRegular && SidebarKeyboard.shared.isEditing }
 
     /// The desktop sidebar: Printer, Filament and Process blocks, then the
     /// process settings. On a regular width the three blocks stay put and
@@ -246,8 +248,10 @@ struct PrepareTabView: View {
 
     private var sidebarHeader: some View {
         VStack(alignment: .leading, spacing: 14) {
-            printerBlock
-            filamentBlock
+            if !typesInSidebar {
+                printerBlock
+                filamentBlock
+            }
             processBlock
         }
     }
@@ -403,7 +407,8 @@ struct PrepareTabView: View {
                 .disabled(presets.isSelecting)
             }
         }
-        if let bedType = presets.bedType {
+        // Desktop shows the plate only where the printer has a choice.
+        if let bedType = presets.bedType, bedType.selectable {
             HStack {
                 Text("Plate type")
                     .font(.caption)
@@ -640,11 +645,12 @@ struct PrepareTabView: View {
                 if processScope == .global {
                     modeMenu(for: .process)
                     PresetActionsMenu(kind: .process)
-                        .font(.caption)
+                        .labelStyle(.iconOnly)
+                        .frame(minWidth: 32, minHeight: 30)
                 }
             }
             if processScope == .global {
-                presetCombo(.process)
+                if !typesInSidebar { presetCombo(.process) }
                 pageTabs(.process, selection: $activePage)
                 searchField
             }
@@ -695,6 +701,7 @@ struct PrepareTabView: View {
                     .font(.caption2)
             }
             .font(.caption.weight(.medium))
+            .fixedSize()
             .frame(minHeight: 30)
             .contentShape(Rectangle())
         }
