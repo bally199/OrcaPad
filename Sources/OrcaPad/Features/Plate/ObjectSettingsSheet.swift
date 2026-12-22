@@ -162,7 +162,6 @@ struct ObjectSettingsSheet: View {
                     Text("Prime-tower purging targets for this object. Values start from today's resolved config; the reset arrow returns to it.")
                 }
             }
-        }
     }
 
     private var sortedKeys: [String] {
