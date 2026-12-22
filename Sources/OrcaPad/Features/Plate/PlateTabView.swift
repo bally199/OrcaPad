@@ -825,7 +825,7 @@ struct PlateTabView: View {
                     Button {
                         zipImportPresented = true
                     } label: {
-                        Label("Import zip…", systemImage: "doc.zip")
+                        Label("Import zip…", systemImage: "doc.zipper")
                     }
                     Menu {
                         ForEach(
@@ -2528,7 +2528,7 @@ extension VolumeRole {
     var symbol: String {
         switch self {
         case .part: return "cube.fill"
-        case .negative: return "minus.square.dashed"
+        case .negative: return "minus.square"
         case .modifier: return "slider.horizontal.3"
         case .supportBlocker: return "hand.raised.fill"
         case .supportEnforcer: return "hand.thumbsup.fill"

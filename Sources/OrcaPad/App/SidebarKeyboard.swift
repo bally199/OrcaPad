@@ -39,7 +39,9 @@ final class SidebarKeyboard {
             // The text field scrolls its own text: skip up to a real list.
             if let list = view as? UIScrollView, list.bounds.height > 60 {
                 let row = field.convert(field.bounds, to: list).insetBy(dx: 0, dy: -24)
-                list.scrollRectToVisible(row, animated: true)
+                // Not animated: the list is still settling into its new
+                // size, and the two motions never come to an end.
+                list.scrollRectToVisible(row, animated: false)
                 return
             }
             ancestor = view.superview
@@ -78,7 +80,9 @@ struct SelectsNumbersOnFocus: ViewModifier {
             switch field.keyboardType {
             case .numbersAndPunctuation, .numberPad, .decimalPad:
                 // After the tap has placed its caret.
-                Task { field.selectAll(nil) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                    if field.isFirstResponder { field.selectAll(nil) }
+                }
             default:
                 break
             }

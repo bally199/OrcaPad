@@ -171,7 +171,7 @@ struct MetalCanvas: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> MTKView {
-        let view = MTKView(frame: .zero, device: MTLCreateSystemDefaultDevice())
+        let view = CanvasView(frame: .zero, device: MTLCreateSystemDefaultDevice())
         view.depthStencilPixelFormat = .depth32Float
         view.sampleCount = msaa ? 4 : 1
         view.clearColor = DesktopTheme.canvasClearColor
@@ -184,6 +184,7 @@ struct MetalCanvas: UIViewRepresentable {
     }
 
     func updateUIView(_ view: MTKView, context: Context) {
+        (view as? CanvasView)?.wake()
         let coordinator = context.coordinator
         coordinator.manipulation = manipulation
         coordinator.lastVolumeOfSelection = scene.selectedVolumeID

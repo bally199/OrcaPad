@@ -459,7 +459,7 @@ struct PrepareTabView: View {
                 Button {
                     importIniPresented = true
                 } label: {
-                    Label("Import INI\u{2026}", systemImage: "doc.badge.arrow.down")
+                    Label("Import INI\u{2026}", systemImage: "arrow.down.doc")
                 }
                 Divider()
                 // Desktop DiffPresetDialog parity: compare two presets of

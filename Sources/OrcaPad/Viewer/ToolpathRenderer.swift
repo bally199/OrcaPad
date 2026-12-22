@@ -413,7 +413,9 @@ final class ToolpathRenderer: NSObject, MTKViewDelegate {
         else { return }
 
         let aspect = Float(view.drawableSize.width / max(view.drawableSize.height, 1))
-        var uniforms = LineUniforms(mvp: camera.projection(aspect: aspect) * camera.viewMatrix)
+        let viewProj = camera.projection(aspect: aspect) * camera.viewMatrix
+        (view as? CanvasView)?.drew(camera: viewProj)
+        var uniforms = LineUniforms(mvp: viewProj)
         encoder.setRenderPipelineState(flatPipeline)
         encoder.setDepthStencilState(depthState)
         encoder.setCullMode(.none)

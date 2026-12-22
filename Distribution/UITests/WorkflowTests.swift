@@ -92,9 +92,13 @@ final class WorkflowTests: XCTestCase {
 
         // Change a setting: the G-code no longer matches, Print goes away.
         // (The field must not have kept the focus: it starts afresh.)
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "the field kept the focus")
         app.buttons["tab.prepare"].tap()
         XCTAssertTrue(layerHeight.waitForExistence(timeout: 20))
+        let start = Date()
         replaceText(layerHeight, with: "0.24\n")
+        // Each step waits a minute for an app whose animations never end.
+        XCTAssertLessThan(Date().timeIntervalSince(start), 45, "the app does not come to rest")
         settle(2)
         shot("prepare-changed")
         XCTAssertEqual(layerHeight.value as? String, "0.24")

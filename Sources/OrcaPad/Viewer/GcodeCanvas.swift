@@ -23,7 +23,7 @@ struct GcodeCanvas: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> MTKView {
-        let view = MTKView(frame: .zero, device: MTLCreateSystemDefaultDevice())
+        let view = CanvasView(frame: .zero, device: MTLCreateSystemDefaultDevice())
         view.depthStencilPixelFormat = .depth32Float
         view.sampleCount = 4
         view.clearColor = DesktopTheme.canvasClearColor
@@ -36,6 +36,7 @@ struct GcodeCanvas: UIViewRepresentable {
     }
 
     func updateUIView(_ view: MTKView, context: Context) {
+        (view as? CanvasView)?.wake()
         apply(to: context.coordinator)
     }
 

@@ -38,7 +38,7 @@ enum TipCatalog {
             body: "While rotating, drag near the middle of the ring to snap in 45° steps, or at its outer edge for fine 5° steps. Anywhere else rotates freely."),
         Tip(
             id: 3,
-            symbol: "square.3.layers.3d.down",
+            symbol: "square.3.layers.3d.down.right",
             title: "Lay prints flat",
             body: "Choose the Lay-flat tool and tap one of the translucent resting faces — the object settles onto exactly the plane you picked."),
         Tip(

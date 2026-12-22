@@ -2062,6 +2062,7 @@ final class Renderer: NSObject, MTKViewDelegate {
 
         let aspect = Float(view.drawableSize.width / max(view.drawableSize.height, 1))
         let viewProj = camera.projection(aspect: aspect) * camera.viewMatrix
+        (view as? CanvasView)?.drew(camera: viewProj)
 
         // The plate itself, under everything; seen from below it is
         // transparent, as on desktop.

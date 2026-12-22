@@ -39,7 +39,7 @@ struct FileMenu: View {
                     Label("Import model…", systemImage: "plus.square")
                 }
                 Button { onRequest(.importZip) } label: {
-                    Label("Import zip…", systemImage: "doc.zip")
+                    Label("Import zip…", systemImage: "doc.zipper")
                 }
             } label: {
                 Label("Import", systemImage: "square.and.arrow.down.on.square")
