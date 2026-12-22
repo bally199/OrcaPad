@@ -2524,7 +2524,7 @@ private enum RenameTarget {
 }
 
 /// SF Symbol + role iconography for the object list (desktop parity).
-private extension VolumeRole {
+extension VolumeRole {
     var symbol: String {
         switch self {
         case .part: return "cube.fill"
