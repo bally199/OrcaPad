@@ -137,7 +137,7 @@ struct FileMenu: View {
                             projectName: name, presets: engine, bed: environment.currentBed)
                     }
                 } label: {
-                    Label("Plate sliced file (3MF)…", systemImage: "square.split.bottomthird")
+                    Label("Plate sliced file (3MF)…", systemImage: "square.bottomthird.inset.filled")
                 }
                 Button {
                     Task {

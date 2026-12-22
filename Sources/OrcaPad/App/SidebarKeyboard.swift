@@ -12,34 +12,27 @@ import UIKit
 final class SidebarKeyboard {
     static let shared = SidebarKeyboard()
 
-    private(set) var isEditing = false
-    /// The sidebar's place in the window, kept by PrepareWorkspace.
-    @ObservationIgnored var sidebarFrame: CGRect = .zero
+    /// The keyboard is on screen for a field that sits in the sidebar.
+    var isEditing: Bool { keyboardUp && focusedField != nil }
+
+    private var keyboardUp = false
+    private var focusedField: UUID?
 
     /// A hardware keyboard shows a strip of this height at most.
     private static let stripHeight: CGFloat = 120
 
+    func fieldFocused(_ id: UUID) { focusedField = id }
+    func fieldBlurred(_ id: UUID) { if focusedField == id { focusedField = nil } }
+
     func keyboardWillShow(_ notification: Notification) {
         let end = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
-        guard let end, end.height > Self.stripHeight,
-              let field = UIResponder.currentFirst as? UIView,
-              let window = field.window,
-              // A sheet's own fields leave the page under it alone.
-              window.rootViewController?.presentedViewController == nil
-        else {
-            isEditing = false
-            return
-        }
-        let frame = field.convert(field.bounds, to: window)
-        isEditing = sidebarFrame.contains(CGPoint(x: frame.midX, y: frame.midY))
+        keyboardUp = (end?.height ?? 0) > Self.stripHeight
     }
 
-    func keyboardWillHide() {
-        isEditing = false
-    }
+    func keyboardWillHide() { keyboardUp = false }
 
     /// Brings the field back into view once the sidebar has its new size.
-    func keyboardDidShow() {
+    func revealField() {
         guard isEditing, let field = UIResponder.currentFirst as? UIView else { return }
         var ancestor = field.superview
         while let view = ancestor {
@@ -52,6 +45,11 @@ final class SidebarKeyboard {
             ancestor = view.superview
         }
     }
+}
+
+extension EnvironmentValues {
+    /// Set on the settings sidebar, for its text fields.
+    @Entry var inSettingsSidebar = false
 }
 
 extension UIResponder {

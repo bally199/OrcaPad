@@ -27,6 +27,11 @@ step() { echo "==> $*"; }
     fail "Prebuilt/OrcaBridgeCore.xcframework has no simulator slice"
 rm -rf "$WORK"
 mkdir -p "$WORK" "$OUT_DIR"
+# Every dotted name in the sources that is not one of our own identifiers:
+# testIconsExist looks each up as an SF Symbol.
+grep -rhoE --include='*.swift' '"[a-z][a-z0-9]*([.][a-z0-9]+)+"' "$ROOT/Sources/OrcaPad" | tr -d '"' |
+    grep -vE '^(action|api|menu|prepare[.]mode|preset|presets|process|recent|slice|tips|units|upload)[.]' |
+    sort -u > "$OUT_DIR/symbols.txt"
 
 step "generating the Xcode project"
 ORCAPAD_TEAM_ID="" ORCAPAD_PROFILE_UUID="" \

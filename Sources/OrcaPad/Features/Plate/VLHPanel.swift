@@ -55,7 +55,7 @@ struct VLHPanel: View {
         VStack(alignment: .leading, spacing: 6) {
             // Row 1: stats + Reset.
             HStack(spacing: 8) {
-                Image(systemName: "square.3.layers.3d.top.down.forward")
+                Image(systemName: "square.3.layers.3d.top.filled")
                     .font(.caption)
                     .foregroundStyle(Color.accentColor)
                 Text(statsHeadline)
@@ -103,7 +103,7 @@ struct VLHPanel: View {
                     .font(.caption.monospacedDigit())
                     .frame(width: 44, alignment: .trailing)
                     .foregroundStyle(.secondary)
-                Image(systemName: "arrow.up.and.down.horizontal.line")
+                Image(systemName: "arrow.up.and.line.horizontal.and.arrow.down")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                 Slider(value: .init(

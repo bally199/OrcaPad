@@ -536,7 +536,7 @@ struct GcodeLineWindowSheet: View {
         } label: {
             Label(
                 "Layer \(displayLayer + 1)",
-                systemImage: "square.3.layers.3d.down.filled"
+                systemImage: "square.3.layers.3d.down.right"
             )
         }
     }

@@ -91,16 +91,29 @@ final class WorkflowTests: XCTestCase {
         XCTAssertGreaterThan(layers.count, 0, "the slice did not use the typed layer height")
 
         // Change a setting: the G-code no longer matches, Print goes away.
+        // (The field must not have kept the focus: it starts afresh.)
         app.buttons["tab.prepare"].tap()
         XCTAssertTrue(layerHeight.waitForExistence(timeout: 20))
         replaceText(layerHeight, with: "0.24\n")
+        settle(2)
+        shot("prepare-changed")
+        XCTAssertEqual(layerHeight.value as? String, "0.24")
         if isPad {
             expectation(for: NSPredicate(format: "isEnabled == false"), evaluatedWith: print)
         } else {
             expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: print)
         }
         waitForExpectations(timeout: 20)
-        shot("prepare-changed")
+    }
+
+    /// A misspelt SF Symbol draws nothing and says nothing. The script lists
+    /// every dotted name in the client's sources.
+    func testIconsExist() throws {
+        let directory = try XCTUnwrap(ProcessInfo.processInfo.environment["SHOTS_DIR"])
+        let list = try String(contentsOfFile: directory + "/symbols.txt", encoding: .utf8)
+        let missing = list.split(separator: "\n").map(String.init)
+            .filter { UIImage(systemName: $0) == nil }
+        XCTAssertEqual(missing, [], "no such SF Symbol")
     }
 
     func testObjectMenus() {

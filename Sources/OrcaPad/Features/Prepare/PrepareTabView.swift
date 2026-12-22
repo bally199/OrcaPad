@@ -662,6 +662,7 @@ struct PrepareTabView: View {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
             TextField("Search settings", text: $search)
+                .commitsOnBlur {} // for the keyboard's room: it filters as you type
                 .textFieldStyle(.plain)
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)

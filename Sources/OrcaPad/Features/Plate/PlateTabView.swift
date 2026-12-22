@@ -872,7 +872,7 @@ struct PlateTabView: View {
                                             .foregroundStyle(.secondary)
                                     }
                                 } icon: {
-                                    Image(systemName: "printer.door.open")
+                                    Image(systemName: "cube")
                                 }
                             }
                         }
@@ -1249,7 +1249,7 @@ struct PlateTabView: View {
                 let partID = object.modelParts.count == 1 ? object.modelParts.first?.id : nil
                 Task { await document.splitToParts(object.id, volumeID: partID) }
             },
-            CanvasMenuItem(title: "Cut with a plane\u{2026}", symbol: "square.split.bottomthird") {
+            CanvasMenuItem(title: "Cut with a plane\u{2026}", symbol: "square.bottomthird.inset.filled") {
                 cutPresented = true
             },
         ])
@@ -1914,7 +1914,7 @@ extension PlateTabView {
                         .accessibilityLabel("\(object.overrideCount) setting overrides")
                 }
                 if document.vlhObjectIDs.contains(object.id) {
-                    Image(systemName: "square.3.layers.3d.top.down.forward")
+                    Image(systemName: "square.3.layers.3d.top.filled")
                         .font(.caption2)
                         .foregroundStyle(Color.accentColor)
                         .accessibilityLabel("Variable layer height profile")
@@ -2026,7 +2026,7 @@ extension PlateTabView {
             Button {
                 presentOnPlate { cutPresented = true }
             } label: {
-                Label("Cut\u{2026}", systemImage: "square.split.bottomthird")
+                Label("Cut\u{2026}", systemImage: "square.bottomthird.inset.filled")
             }
             .disabled(document.selection == nil || document.isBusy)
             Divider()
@@ -2665,7 +2665,7 @@ private struct CutSheet: View {
                     Button(role: .destructive) {
                         onCut()
                     } label: {
-                        Label("Cut", systemImage: "square.split.bottomthird")
+                        Label("Cut", systemImage: "square.bottomthird.inset.filled")
                     }
                 } footer: {
                     Text("The cut runs through the object's bounding box; the object is replaced by what you keep (one undo step).")
@@ -2793,7 +2793,7 @@ private struct CutPlacementBar: View {
             .buttonStyle(.bordered)
             .disabled(isBusy || connectorCount == 0)
             Button(action: onDone) {
-                Label("Back to cut", systemImage: "square.split.bottomthird")
+                Label("Back to cut", systemImage: "square.bottomthird.inset.filled")
                     .font(.caption)
             }
             .buttonStyle(.bordered)
@@ -3390,7 +3390,7 @@ private struct ManipulationPanel: View {
             case .vlh:
                 Label(
                     "Drag the strip beside the object to shape its layer heights.",
-                    systemImage: "square.3.layers.3d.top.down.forward"
+                    systemImage: "square.3.layers.3d.top.filled"
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -4028,6 +4028,8 @@ struct ChromeToolLabel: View {
         VStack(spacing: 2) {
             Image(systemName: symbol)
                 .font(.system(size: 17, weight: .medium))
+                // One height for all, so the labels share a line.
+                .frame(height: 21)
             Text(label)
                 .font(.system(size: 9))
                 .lineLimit(1)

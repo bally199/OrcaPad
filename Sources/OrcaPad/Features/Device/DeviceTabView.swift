@@ -600,7 +600,7 @@ private struct SendGcodeSheet: View {
                             environment.printHost.enqueue(
                                 [gcode], to: printer, startPrint: startPrint)
                         } label: {
-                            Label("Add to queue", systemImage: "list.bottom")
+                            Label("Add to queue", systemImage: "text.append")
                         }
                         .disabled(environment.printHost.isUploading)
                     } footer: {

@@ -81,6 +81,9 @@ final class StatusCenter {
     }
 
     func report(_ subsystem: StatusSubsystem, _ text: String) {
+        // The renderer reports every second: the same words again are not
+        // news, and would redraw whatever shows them.
+        if subsystem == .renderer, entries[subsystem] == text { return }
         entries[subsystem] = text
         logger.notice("[\(subsystem.rawValue, privacy: .public)] \(text, privacy: .public)")
     }

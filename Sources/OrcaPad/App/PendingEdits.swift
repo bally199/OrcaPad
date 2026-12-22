@@ -29,6 +29,11 @@ final class PendingEdits {
     func commitActive() {
         active?.commit()
     }
+
+    /// Takes the focus from whatever has it, which applies its value.
+    func endEditing() {
+        UIResponder.currentFirst?.resignFirstResponder()
+    }
 }
 
 /// Applies a text field's draft when it loses the focus, and when the field
@@ -37,6 +42,9 @@ private struct CommitsOnBlur: ViewModifier {
     let whenRemoved: Bool
     let commit: @MainActor () -> Void
 
+    @Environment(\.inSettingsSidebar) private var inSidebar
+    /// A sheet opened from the sidebar has room of its own.
+    @Environment(\.isPresented) private var inSheet
     @FocusState private var focused: Bool
     @State private var id = UUID()
 
@@ -46,11 +54,14 @@ private struct CommitsOnBlur: ViewModifier {
             .onChange(of: focused) { _, isFocused in
                 if isFocused {
                     PendingEdits.shared.begin(id: id, commit: commit)
-                } else if PendingEdits.shared.end(id: id) {
-                    commit()
+                    if inSidebar, !inSheet { SidebarKeyboard.shared.fieldFocused(id) }
+                } else {
+                    SidebarKeyboard.shared.fieldBlurred(id)
+                    if PendingEdits.shared.end(id: id) { commit() }
                 }
             }
             .onDisappear {
+                SidebarKeyboard.shared.fieldBlurred(id)
                 if PendingEdits.shared.end(id: id), whenRemoved { commit() }
             }
     }

@@ -58,7 +58,7 @@ enum GizmoMode: String, CaseIterable, Sendable {
         case .layFlat: return "square.bottomhalf.filled"
         case .select: return "rectangle.dashed"
         case .measure: return "ruler"
-        case .vlh: return "square.3.layers.3d.top.down.forward"
+        case .vlh: return "square.3.layers.3d.top.filled"
         case .brimEars: return "ear"
         }
     }

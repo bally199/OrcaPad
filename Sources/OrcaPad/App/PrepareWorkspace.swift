@@ -57,9 +57,10 @@ struct PrepareWorkspace: View {
             panelMinimum: Self.handleHeight
         ) {
             sidebar
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
-                    keyboard.sidebarFrame = $0
-                }
+                .environment(\.inSettingsSidebar, true)
+                // The plate's bars need more height than a raised panel
+                // leaves: they go under the panel, not over it.
+                .zIndex(1)
             PlateTabView()
                 // The keyboard slides over the plate instead of squeezing it.
                 .ignoresSafeArea(isRegular && keyboard.isEditing ? .keyboard : [], edges: .bottom)
@@ -70,7 +71,10 @@ struct PrepareWorkspace: View {
         .onReceive(NotificationCenter.default.publisher(
             for: UIResponder.keyboardWillShowNotification)) { keyboard.keyboardWillShow($0) }
         .onReceive(NotificationCenter.default.publisher(
-            for: UIResponder.keyboardDidShowNotification)) { _ in keyboard.keyboardDidShow() }
+            for: UIResponder.keyboardDidShowNotification)) { _ in
+                // Once the sidebar has taken its new size.
+                Task { @MainActor in keyboard.revealField() }
+            }
         .onReceive(NotificationCenter.default.publisher(
             for: UIResponder.keyboardWillHideNotification)) { _ in keyboard.keyboardWillHide() }
         .modifier(SelectsNumbersOnFocus())

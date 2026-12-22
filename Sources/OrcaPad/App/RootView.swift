@@ -185,6 +185,11 @@ struct RootView: View {
             // the path — drives the reload, so this also covers re-slices).
             if jobID != nil { selectedTab = .preview }
         }
+        .onChange(of: selectedTab) {
+            // Leaving a page leaves its text field too: a field that kept
+            // the focus would take the next typing after its old value.
+            PendingEdits.shared.endEditing()
+        }
         .onChange(of: scenePhase) { _, phase in
             // Session autosave: best-effort 3MF snapshot before suspension
             // (desktop auto-backup subset; restore happens on next launch).
