@@ -33,12 +33,14 @@ ORCAPAD_TEAM_ID="" ORCAPAD_PROFILE_UUID="" \
     "$XCODEGEN" generate --spec "$ROOT/Distribution/project.yml" --project "$ROOT/Distribution"
 
 step "building the app and its UI tests for the simulator"
-# Signed ad hoc: enough for a simulator, and the Keychain needs it.
+# Unsigned: a simulator runs it, but its Keychain refuses the app (-34018),
+# so nothing here can cover a signed-in Orca Cloud session.
 xcodebuild -project "$ROOT/Distribution/OrcaPad.xcodeproj" -scheme OrcaPadApp \
     -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
     -derivedDataPath "$WORK/dd" \
     ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
-    CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual AD_HOC_CODE_SIGNING_ALLOWED=YES \
+    CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+    CODE_SIGN_IDENTITY="" CODE_SIGN_STYLE=Manual \
     DEVELOPMENT_TEAM="" PROVISIONING_PROFILE_SPECIFIER="" \
     build-for-testing
 XCTESTRUN="$(ls "$WORK"/dd/Build/Products/*.xctestrun 2>/dev/null | head -1)"
