@@ -423,3 +423,22 @@ in ~/xtool-cheatsheet.md — link, don't duplicate.)
   reruns: `ORCAPAD_HOST_SANITIZE=address ./Bridge/build-host-tests.sh` found
   both of the above on the first run, deterministically. Run it (and
   `thread`) after every engine bump.
+- `MoveVertex::print_z` is filled only from the tags of Bambu and belt
+  printers. Everyone else's layers read 0, so ticks had no usable height.
+  Take the last non-custom extrusion's z, as libvgcode's Layers::update does.
+- A SwiftUI text field that applies its value in `onSubmit` only loses
+  whatever was typed when the person taps a button instead of Return. Use
+  `commitsOnBlur`, and `commitPendingEdits()` before anything that reads the
+  settings.
+- An alert or sheet attached inside a view that is not on screen never
+  opens and says nothing: attach prompts to whatever stays visible.
+- iOS 26+ blurs content of a scroll view near the safe-area edge. A toolbar
+  built from a horizontal ScrollView is smeared by it
+  (`withoutScrollEdgeEffect`). Look at real landscape screenshots: a rotated
+  portrait layout did not show it.
+- Metal calls counter-clockwise triangles "back". The selection shell must
+  cull `.back`, or it covers the object it should outline.
+- An animated `scrollRectToVisible` while the list is being resized may never
+  finish; XCUITest reports "App animations complete notification not
+  received" and waits a minute per step. A slow UI test is a finding.
+- A misspelt SF Symbol draws nothing. `testIconsExist` looks them all up.

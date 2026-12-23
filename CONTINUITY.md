@@ -165,6 +165,15 @@
 
 ## PROGRESS
 
+- 2026-12-23: engine pin at OrcaSlicer 2.5.4 (contract tests 142,005 checks,
+  not rerun under the sanitizers). Desktop top bar with a File menu, Process
+  Global/Objects switch, desktop camera, bed and selection colours, legend shown on
+  iPad. Typed values, canvas prompts, stale Print, layer heights and keyboard
+  handling fixed. XCUITests drive printer > model > setting > slice > preview
+  on an iPad and an iPhone simulator (`Distribution/UITests`).
+  Orca Cloud download is still unconfirmed against the live service; the
+  upload side waits for that.
+
 - [2026-10-26 CODE] 0.15 + 0.16 COMPLETE (parallel agents, 2 more cycles):
   0.15 "inspection" (SVG emboss ABI v38 engine NSVGUtils+Emboss pipeline,
   overhang highlighting w/ desktop slope test, ortho camera, 3D object

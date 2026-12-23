@@ -12,8 +12,8 @@
 #   sideload  macOS: slices -> xcframework, XcodeGen project -> xcodebuild
 #             archive with signing off -> checks -> Payload zip
 #             (Distribution/build-sideload.sh)
-#   screens   macOS: simulator build launched on an iPad and an iPhone
-#             simulator; screenshots attached to the run
+#   screens   macOS: UI tests driven on an iPad and an iPhone simulator
+#             (Distribution/UITests); screenshots attached to the run
 #             (Distribution/sim-screenshots.sh)
 #
 # Runs on every push to main / dev/** and on demand (Actions > Sideload
