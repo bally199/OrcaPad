@@ -9078,7 +9078,7 @@ orca_result orca_physical_printer_upsert(orca_presets *presets, const char *name
     constexpr const char *operation = "orca_physical_printer_upsert";
     if (!presets)
         return orcapad_fail(ORCA_STATUS_INVALID_HANDLE, operation, "presets handle is null");
-    if (!name || !name[0] || !host_type || !host_type[0] || !url || !url[0] ||
+    if (!name || !name[0] || !host_type || !host_type[0] || !url ||
         !webui_url || !api_key || !preset_name || !preset_name[0])
         return orcapad_fail(ORCA_STATUS_INVALID_ARGUMENT, operation,
                             "name, host type, url, web UI, api key or preset name is missing");

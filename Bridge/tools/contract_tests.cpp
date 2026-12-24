@@ -5125,6 +5125,9 @@ static void test_physical_printers(const std::string &data_dir) {
                                            "http://192.168.1.5", nullptr, "",
                                            "Anycubic Vyper 0.4 nozzle"));
     expect_code(e6, ORCA_STATUS_INVALID_ARGUMENT, "null web UI");
+    GUARD(e7, orca_physical_printer_upsert(presets, "Vyper", "moonraker", "", "", "",
+                                           "Anycubic Vyper 0.4 nozzle"));
+    expect_code(e7, ORCA_STATUS_INVALID_ARGUMENT, "neither address nor web UI");
 
     GUARD(g2, orca_physical_printer_upsert(presets, "Vyper", "octoprint",
                                            "http://192.168.1.5", "", "secret", "Anycubic Vyper 0.4 nozzle"));
