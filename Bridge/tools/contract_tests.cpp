@@ -16,6 +16,7 @@
 #include "orca_bridge.h"
 #include "miniz.h"
 
+#include <array>
 #include <atomic>
 #include <cerrno>
 #include <cmath>
@@ -5681,6 +5682,163 @@ static void test_gcode_toolpath(const std::string &dir) {
     orca_gcode_free(nullptr);
 }
 
+static std::string write_ascii_stl(const std::string &dir, const char *name,
+                                   const std::vector<std::array<std::array<double, 3>, 3>> &faces) {
+    const std::string path = dir + "/" + name;
+    FILE *file = fopen(path.c_str(), "wb");
+    CHECK(file != nullptr);
+    if (!file) return path;
+    fprintf(file, "solid test\n");
+    for (const auto &face : faces) {
+        fprintf(file, "facet normal 0 0 0\nouter loop\n");
+        for (const auto &corner : face)
+            fprintf(file, "vertex %g %g %g\n", corner[0], corner[1], corner[2]);
+        fprintf(file, "endloop\nendfacet\n");
+    }
+    fprintf(file, "endsolid test\n");
+    fclose(file);
+    return path;
+}
+
+// Align / distribute, mesh boolean, repair (ABI v45).
+static void test_align_boolean_repair(const std::string &dir) {
+    orca_plater *plater = nullptr;
+    GUARD(g0, orca_plater_new(&plater));
+    expect_ok(g0, "plater_new");
+    const std::string cube = write_cube_stl(dir, "align-cube.stl");
+    orca_object_id objects[3] = {};
+    orca_instance_id instances[3] = {};
+    orca_revision revision = 0;
+    const double at[3][2] = {{40, 50}, {80, 90}, {160, 60}};
+    for (int i = 0; i < 3; ++i) {
+        GUARD(g, import_one(plater, cube.c_str(), at[i][0], at[i][1], &objects[i], &revision));
+        expect_ok(g, "add cube");
+        orca_scene_snapshot snapshot = take_snapshot(plater);
+        const orca_scene_object *object = find_object(snapshot, objects[i]);
+        CHECK(object != nullptr);
+        if (object) instances[i] = object->instances[0].id;
+        orca_scene_snapshot_dispose(&snapshot);
+    }
+    const auto place = [&](int i, int axis) {
+        orca_scene_snapshot snapshot = take_snapshot(plater);
+        const orca_scene_object *object = find_object(snapshot, objects[i]);
+        const double value = object ? object->instances[0].matrix[12 + axis] : -1e9;
+        orca_scene_snapshot_dispose(&snapshot);
+        return value;
+    };
+    GUARD(a1, orca_plater_align(plater, objects, instances, 3, 0, &revision)); // distribute X
+    expect_ok(a1, "distribute x");
+    CHECK_NEAR(place(1, 0), 100.0, 1e-6);
+    CHECK_NEAR(place(1, 1), 90.0, 1e-6);
+    CHECK_NEAR(place(0, 0), 40.0, 1e-6);
+    GUARD(a2, orca_plater_align(plater, objects, instances, 3, 6, &revision)); // align front
+    expect_ok(a2, "align y min");
+    for (int i = 0; i < 3; ++i) CHECK_NEAR(place(i, 1), 50.0, 1e-6);
+    GUARD(a3, orca_plater_align(plater, objects, instances, 2, 4, &revision)); // center X of two
+    expect_ok(a3, "align x center");
+    CHECK_NEAR(place(0, 0), 70.0, 1e-6);
+    CHECK_NEAR(place(1, 0), 70.0, 1e-6);
+    CHECK_NEAR(place(2, 0), 160.0, 1e-6);
+    GUARD(u, orca_plater_undo(plater, &revision));
+    expect_ok(u, "undo align");
+    CHECK_NEAR(place(0, 0), 40.0, 1e-6);
+    GUARD(e1, orca_plater_align(plater, objects, instances, 2, 0, &revision));
+    expect_code(e1, ORCA_STATUS_INVALID_ARGUMENT, "distribute two");
+    GUARD(e2, orca_plater_align(plater, objects, instances, 1, 4, &revision));
+    expect_code(e2, ORCA_STATUS_INVALID_ARGUMENT, "align one part");
+    GUARD(e3, orca_plater_align(plater, objects, instances, 3, 12, &revision));
+    expect_code(e3, ORCA_STATUS_INVALID_ARGUMENT, "unknown kind");
+    GUARD(e4, orca_plater_align(plater, instances, instances, 3, 3, &revision));
+    expect_code(e4, ORCA_STATUS_NOT_FOUND, "unknown objects");
+
+    // Boolean: a second part inside the first object, half way out of it.
+    orca_volume_id tool = 0;
+    GUARD(b0, orca_plater_volume_add_shape(plater, objects[0], instances[0], 0,
+                                           ORCA_SHAPE_CUBE, 10.0, &tool, &revision));
+    expect_ok(b0, "add a part");
+    orca_volume_id source = 0;
+    double size[3] = {};
+    {
+        orca_scene_snapshot snapshot = take_snapshot(plater);
+        const orca_scene_object *object = find_object(snapshot, objects[0]);
+        CHECK(object && object->volume_count == 2);
+        if (object) source = object->volumes[0].id;
+        for (int axis = 0; axis < 3 && object; ++axis)
+            size[axis] = object->bbox_max[axis] - object->bbox_min[axis];
+        orca_scene_snapshot_dispose(&snapshot);
+    }
+    // one instance: its two parts are aligned with each other
+    GUARD(a4, orca_plater_align(plater, objects, instances, 1, 3, &revision));
+    expect_ok(a4, "align parts");
+    orca_volume_id made = 0;
+    GUARD(b1, orca_plater_volume_boolean(plater, objects[0], source, tool, 1, 1, &made, &revision));
+    if (!b1.ok()) fprintf(stderr, "  difference: %s\n", b1.diagnostic());
+    expect_ok(b1, "difference");
+    CHECK(made != 0 && made != source);
+    {
+        orca_scene_snapshot snapshot = take_snapshot(plater);
+        const orca_scene_object *object = find_object(snapshot, objects[0]);
+        CHECK(object && object->volume_count == 1);
+        // still where and as large as it was
+        CHECK_NEAR(instance_min_z(*object, object->instances[0].matrix), 0.0, 1e-3);
+        for (int axis = 0; axis < 2; ++axis)
+            CHECK_NEAR(object->bbox_max[axis] - object->bbox_min[axis], size[axis], 1e-3);
+        CHECK(object->position_count > 8);
+        orca_scene_snapshot_dispose(&snapshot);
+    }
+    GUARD(u2, orca_plater_undo(plater, &revision));
+    expect_ok(u2, "undo difference");
+    for (int32_t mode : {2, 0}) {
+        GUARD(b2, orca_plater_volume_boolean(plater, objects[0], source, tool, mode, 0, &made, &revision));
+        if (!b2.ok()) fprintf(stderr, "  mode %d: %s\n", mode, b2.diagnostic());
+        expect_ok(b2, "boolean");
+        orca_scene_snapshot snapshot = take_snapshot(plater);
+        const orca_scene_object *object = find_object(snapshot, objects[0]);
+        CHECK(object && object->volume_count == (mode == 0 ? 1 : 2));
+        orca_scene_snapshot_dispose(&snapshot);
+        GUARD(u3, orca_plater_undo(plater, &revision));
+        expect_ok(u3, "undo boolean");
+    }
+    GUARD(e5, orca_plater_volume_boolean(plater, objects[0], source, source, 0, 0, &made, &revision));
+    expect_code(e5, ORCA_STATUS_INVALID_ARGUMENT, "a part with itself");
+    GUARD(e6, orca_plater_volume_boolean(plater, objects[0], source, 999999, 0, 0, &made, &revision));
+    expect_code(e6, ORCA_STATUS_NOT_FOUND, "unknown part");
+    GUARD(e7, orca_plater_volume_boolean(plater, objects[0], source, tool, 3, 0, &made, &revision));
+    expect_code(e7, ORCA_STATUS_INVALID_ARGUMENT, "unknown boolean");
+
+    // Repair: a sound cube is left alone; one without its lid gets it back.
+    orca_owned_string report{};
+    const orca_revision before = snapshot_revision(plater);
+    GUARD(r1, orca_plater_object_repair(plater, objects[1], &report, &revision));
+    expect_ok(r1, "repair a sound cube");
+    CHECK(owned_json(report).find("\"changed\":false") != std::string::npos);
+    CHECK_EQ(snapshot_revision(plater), before);
+    const std::array<double, 3> c[8] = {{0, 0, 0}, {20, 0, 0}, {20, 20, 0}, {0, 20, 0},
+                                        {0, 0, 20}, {20, 0, 20}, {20, 20, 20}, {0, 20, 20}};
+    const std::string open = write_ascii_stl(dir, "open-box.stl", {
+        {c[0], c[2], c[1]}, {c[0], c[3], c[2]}, {c[0], c[1], c[5]}, {c[0], c[5], c[4]},
+        {c[1], c[2], c[6]}, {c[1], c[6], c[5]}, {c[2], c[3], c[7]}, {c[2], c[7], c[6]},
+        {c[3], c[0], c[4]}, {c[3], c[4], c[7]}});
+    orca_object_id box = 0;
+    GUARD(r2, import_one(plater, open.c_str(), 100.0, 150.0, &box, &revision));
+    expect_ok(r2, "import the open box");
+    GUARD(r3, orca_plater_object_repair(plater, box, &report, &revision));
+    if (!r3.ok()) fprintf(stderr, "  repair: %s\n", r3.diagnostic());
+    expect_ok(r3, "repair the open box");
+    const std::string fixed = owned_json(report);
+    CHECK(fixed.find("\"changed\":true") != std::string::npos);
+    CHECK(fixed.find("\"filled_holes\":1") != std::string::npos);
+    {
+        orca_scene_snapshot snapshot = take_snapshot(plater);
+        const orca_scene_object *object = find_object(snapshot, box);
+        CHECK(object && object->index_count / 3 == 12);
+        orca_scene_snapshot_dispose(&snapshot);
+    }
+    GUARD(e8, orca_plater_object_repair(plater, 999999, &report, &revision));
+    expect_code(e8, ORCA_STATUS_NOT_FOUND, "repair unknown");
+    orca_plater_free(plater);
+}
+
 // Calibration tests (ABI v45): every test of desktop's menu goes on the plate
 // and its slice varies what it is meant to vary.
 static std::set<double> gcode_values(const std::string &text, const std::string &pattern) {
@@ -5905,6 +6063,7 @@ int main() {
     // One group on its own, for work on it.
     if (const char *only = getenv("ORCAPAD_ONLY_TEST")) {
         if (strcmp(only, "calibration") == 0) test_calibration(dir, data_dir);
+        if (strcmp(only, "geometry") == 0) test_align_boolean_repair(dir);
         fprintf(stderr, "%s: %d checks, %d failures\n", only, checks, failures);
         return failures > 0 || checks == 0 ? 1 : 0;
     }
@@ -5956,6 +6115,7 @@ int main() {
     test_physical_printers(data_dir);
     test_arrange_orient(dir, data_dir);
     test_gcode_toolpath(dir);
+    test_align_boolean_repair(dir);
     test_calibration(dir, data_dir);
 
     fprintf(stderr, "\n═══ contract tests: %d checks, %d failures ═══\n",

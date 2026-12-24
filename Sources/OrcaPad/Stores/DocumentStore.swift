@@ -778,12 +778,33 @@ final class DocumentStore {
     /// current machine's bed, empty history). The preset selection is kept —
     /// desktop does not reset profiles on New.
     func newProject(bed: PrintVolume?) async {
+        _ = await replaceDocument(bed: bed, operation: "new project") { plater in
+            ([], try plater.snapshot())
+        }
+    }
+
+    /// Desktop's Calibration menu: a new project with the test's model,
+    /// ready to slice. The document stays as it is when the test cannot be
+    /// set up. Returns desktop's notifications, nil on failure.
+    func startCalibration(
+        parameters: String, title: String, presets: EnginePresets, bed: PrintVolume?
+    ) async -> Result<[String], AppFailure> {
+        await replaceDocument(bed: bed, operation: title) { plater in
+            try plater.runCalibration(parameters: parameters, presets: presets)
+        }
+    }
+
+    private func replaceDocument(
+        bed: PrintVolume?, operation: String,
+        fill: @escaping @Sendable (EnginePlater) throws -> ([String], SceneSnapshot)
+    ) async -> Result<[String], AppFailure> {
         guard !isBusy else {
-            status.report(.document, "new project blocked: document is busy")
-            return
+            let message = "\(operation) blocked: document is busy"
+            status.report(.document, message)
+            return .failure(.invariant(operation: operation, diagnostic: message))
         }
         isMutating = true
-        let result = await BackgroundWork.run(operation: "new project") {
+        let result = await BackgroundWork.run(operation: operation) {
             let plater = try EnginePlater()
             if let bed {
                 _ = try plater.setBed(
@@ -791,7 +812,8 @@ final class DocumentStore {
                     width: bed.width, depth: bed.depth, height: 1000.0
                 )
             }
-            return (plater, try plater.snapshot())
+            let (notes, scene) = try fill(plater)
+            return (plater, notes, scene)
         }
         isMutating = false
         switch result {
@@ -800,7 +822,7 @@ final class DocumentStore {
             selection = nil
             multiSelection = []
             clearFlattenPlanes()
-            install(fresh.1)
+            install(fresh.2)
             frameRequest += 1
             // The whole document was replaced: drop every recorded model
             // source (deleting single objects keeps theirs — undo must keep
@@ -808,9 +830,11 @@ final class DocumentStore {
             let stale = Array(modelSourceObjectIDs)
             modelSourceObjectIDs = []
             if !stale.isEmpty { await discardModelSources(stale) }
-            status.report(.document, "new project")
+            status.report(.document, operation)
+            return .success(fresh.1)
         case .failure(let failure):
             status.report(.document, failure: failure)
+            return .failure(failure)
         }
     }
 

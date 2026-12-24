@@ -4,6 +4,8 @@
 #include "orca_bridge.h"
 #include "orca_calibration.hpp"
 
+#include "libslic3r/MeshRepair.hpp"
+#include "libslic3r/MeshBoolean.hpp"
 #include "libslic3r/I18N.hpp"
 
 #include <algorithm>
@@ -4998,6 +5000,253 @@ orca_result orca_plater_object_drop(orca_plater *plater,
         const double lift = -object->min_z();
         if (std::abs(lift) > 1e-9)
             object->translate_instances(Slic3r::Vec3d(0.0, 0.0, lift));
+        orcapad_touch_object(*plater, object_id);
+        *out_revision = mutation.commit();
+        return orcapad_ok();
+    });
+}
+
+
+// --- align / distribute, mesh boolean, repair (ABI v45) -----------------------
+
+orca_result orca_plater_align(orca_plater *plater,
+                              const orca_object_id *object_ids,
+                              const orca_instance_id *instance_ids,
+                              int32_t count, int32_t kind,
+                              orca_revision *out_revision) {
+    constexpr const char *operation = "orca_plater_align";
+    if (out_revision) *out_revision = 0;
+    if (!plater)
+        return orcapad_fail(ORCA_STATUS_INVALID_HANDLE, operation,
+                            "plater handle is null");
+    if (!object_ids || !instance_ids || count <= 0 || !out_revision)
+        return orcapad_fail(ORCA_STATUS_INVALID_ARGUMENT, operation,
+                            "the selection is empty or an output pointer is null");
+    if (kind < 0 || kind > 11)
+        return orcapad_fail(ORCA_STATUS_INVALID_ARGUMENT, operation,
+                            "unknown alignment");
+    return orcapad_guard(operation, [&]() -> orca_result {
+        struct Item {
+            Slic3r::ModelObject *object = nullptr;
+            Slic3r::ModelInstance *instance = nullptr;
+            Slic3r::ModelVolume *volume = nullptr;
+            Slic3r::BoundingBoxf3 box;
+        };
+        std::vector<Item> items;
+        for (int32_t i = 0; i < count; ++i) {
+            Slic3r::ModelObject *object = plater_obj(plater, object_ids[i]);
+            Slic3r::ModelInstance *instance =
+                plater_instance(object, instance_ids[i], nullptr);
+            if (!instance)
+                return orcapad_fail(ORCA_STATUS_NOT_FOUND, operation,
+                                    "object or instance was not found");
+            if (count > 1) {
+                Item item{object, instance, nullptr, {}};
+                for (const Slic3r::ModelVolume *volume : object->volumes)
+                    if (volume->is_model_part())
+                        item.box.merge(volume->mesh().transformed_bounding_box(
+                            instance->get_matrix() * volume->get_matrix()));
+                if (item.box.defined) items.push_back(item);
+                continue;
+            }
+            // GLGizmoAlignment::get_selected_part_volumes: the model parts,
+            // unless the object belongs to a cut.
+            if (object->is_cut()) continue;
+            for (Slic3r::ModelVolume *volume : object->volumes) {
+                if (!volume->is_model_part()) continue;
+                Item item{object, instance, volume, {}};
+                item.box = volume->get_convex_hull().transformed_bounding_box(
+                    instance->get_matrix() * volume->get_matrix());
+                items.push_back(item);
+            }
+        }
+        const bool distribute = kind < 3;
+        if (items.size() < (distribute ? 3u : 2u))
+            return orcapad_fail(ORCA_STATUS_INVALID_ARGUMENT, operation,
+                                distribute ? "select three or more to distribute"
+                                           : "select two or more to align");
+        if (!orcapad_revision_available(*plater))
+            return orcapad_fail(ORCA_STATUS_INTERNAL_INVARIANT, operation,
+                                "document revision is exhausted");
+        const int axis = distribute ? kind : (kind - 3) / 3;
+        std::vector<double> shifts(items.size(), 0.0);
+        Slic3r::BoundingBoxf3 all;
+        for (const Item &item : items) all.merge(item.box);
+        if (distribute) {
+            std::vector<size_t> order(items.size());
+            std::iota(order.begin(), order.end(), size_t(0));
+            std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+                return items[a].box.center()[axis] < items[b].box.center()[axis];
+            });
+            // Even spacing of the centers between the first and the last.
+            const double from = items[order.front()].box.center()[axis];
+            const double to = items[order.back()].box.center()[axis];
+            for (size_t i = 1; i + 1 < order.size(); ++i)
+                shifts[order[i]] = from + (to - from) * double(i) / double(order.size() - 1) -
+                                   items[order[i]].box.center()[axis];
+        } else {
+            const int where = (kind - 3) % 3; // min, center, max
+            const auto coordinate = [&](const Slic3r::BoundingBoxf3 &box) {
+                return where == 0 ? box.min[axis] : where == 1 ? box.center()[axis] : box.max[axis];
+            };
+            for (size_t i = 0; i < items.size(); ++i)
+                shifts[i] = coordinate(all) - coordinate(items[i].box);
+        }
+        OrcapadMutation mutation(*plater, distribute ? "Distribute" : "Align");
+        for (size_t i = 0; i < items.size(); ++i) {
+            Slic3r::Vec3d shift = Slic3r::Vec3d::Zero();
+            shift[axis] = shifts[i];
+            if (items[i].volume) {
+                // world -> object coordinates of this instance
+                items[i].volume->translate(
+                    items[i].instance->get_matrix().linear().inverse() * shift);
+                items[i].object->invalidate_bounding_box();
+            } else {
+                items[i].instance->set_offset(items[i].instance->get_offset() + shift);
+                orcapad_rest_on_bed(items[i].object, items[i].instance);
+            }
+        }
+        if (count == 1) {
+            for (Slic3r::ModelInstance *instance : items.front().object->instances)
+                orcapad_rest_on_bed(items.front().object, instance);
+            orcapad_touch_object(*plater, object_ids[0]);
+        }
+        *out_revision = mutation.commit();
+        return orcapad_ok();
+    });
+}
+
+orca_result orca_plater_volume_boolean(orca_plater *plater,
+                                       orca_object_id object_id,
+                                       orca_volume_id source_id,
+                                       orca_volume_id tool_id,
+                                       int32_t mode, uint8_t delete_tool,
+                                       orca_volume_id *out_volume_id,
+                                       orca_revision *out_revision) {
+    constexpr const char *operation = "orca_plater_volume_boolean";
+    if (out_volume_id) *out_volume_id = 0;
+    if (out_revision) *out_revision = 0;
+    if (!plater)
+        return orcapad_fail(ORCA_STATUS_INVALID_HANDLE, operation,
+                            "plater handle is null");
+    if (!out_volume_id || !out_revision)
+        return orcapad_fail(ORCA_STATUS_INVALID_ARGUMENT, operation,
+                            "output pointer is null");
+    if (mode < 0 || mode > 2 || delete_tool > 1)
+        return orcapad_fail(ORCA_STATUS_INVALID_ARGUMENT, operation,
+                            "unknown boolean operation");
+    if (source_id == tool_id)
+        return orcapad_fail(ORCA_STATUS_INVALID_ARGUMENT, operation,
+                            "choose two different parts");
+    return orcapad_guard(operation, [&]() -> orca_result {
+        Slic3r::ModelObject *object = plater_obj(plater, object_id);
+        size_t source_index = 0;
+        Slic3r::ModelVolume *source = plater_volume(object, source_id, &source_index);
+        Slic3r::ModelVolume *tool = plater_volume(object, tool_id);
+        if (!source || !tool)
+            return orcapad_fail(ORCA_STATUS_NOT_FOUND, operation,
+                                "object or part was not found");
+        static const char *const engine_names[] = {"UNION", "A_NOT_B", "INTERSECTION"};
+        static const char *const suffixes[] = {"union", "difference", "intersection"};
+        Slic3r::TriangleMesh a = source->mesh(), b = tool->mesh();
+        a.transform(source->get_matrix());
+        b.transform(tool->get_matrix());
+        std::vector<Slic3r::TriangleMesh> results;
+        Slic3r::MeshBoolean::mcut::make_boolean(a, b, results, engine_names[mode]);
+        if (results.empty() || results.front().empty())
+            return orcapad_fail(ORCA_STATUS_INVALID_MODEL, operation,
+                                "Unable to perform boolean operation on selected parts");
+        if (!orcapad_revision_available(*plater))
+            return orcapad_fail(ORCA_STATUS_INTERNAL_INVARIANT, operation,
+                                "document revision is exhausted");
+        OrcapadMutation mutation(*plater, "Mesh Boolean");
+        std::vector<std::optional<Slic3r::TriangleSelector::SavedPainting>> paintings;
+        for (const Slic3r::ModelVolume *volume : {source, tool}) {
+            auto painting = volume->save_painting();
+            if (painting) painting->mesh.transform(volume->get_matrix());
+            paintings.push_back(std::move(painting));
+        }
+        Slic3r::ModelVolume *result = object->add_volume(std::move(results.front()));
+        for (const auto &painting : paintings) result->restore_painting(painting, true);
+        result->name = source->name + " - " + suffixes[mode];
+        result->config.apply(source->config);
+        result->set_type(source->type());
+        result->set_material_id(source->material_id());
+        // The result takes the source's place in the list.
+        std::swap(object->volumes[source_index], object->volumes.back());
+        object->delete_volume(object->volumes.size() - 1);
+        if (mode == 0 || delete_tool) {
+            size_t tool_index = 0;
+            if (plater_volume(object, tool_id, &tool_index)) object->delete_volume(tool_index);
+        }
+        object->invalidate_bounding_box();
+        for (Slic3r::ModelInstance *instance : object->instances)
+            orcapad_rest_on_bed(object, instance);
+        const orca_volume_id id = static_cast<orca_volume_id>(result->id().id);
+        orcapad_touch_object(*plater, object_id);
+        *out_revision = mutation.commit();
+        *out_volume_id = id;
+        return orcapad_ok();
+    });
+}
+
+orca_result orca_plater_object_repair(orca_plater *plater,
+                                      orca_object_id object_id,
+                                      orca_owned_string *out_json,
+                                      orca_revision *out_revision) {
+    constexpr const char *operation = "orca_plater_object_repair";
+    if (out_json) *out_json = orcapad_empty_string();
+    if (out_revision) *out_revision = 0;
+    if (!plater)
+        return orcapad_fail(ORCA_STATUS_INVALID_HANDLE, operation,
+                            "plater handle is null");
+    if (!out_json || !out_revision)
+        return orcapad_fail(ORCA_STATUS_INVALID_ARGUMENT, operation,
+                            "output pointer is null");
+    return orcapad_guard(operation, [&]() -> orca_result {
+        Slic3r::ModelObject *object = plater_obj(plater, object_id);
+        if (!object)
+            return orcapad_fail(ORCA_STATUS_NOT_FOUND, operation,
+                                "object was not found");
+        if (!orcapad_revision_available(*plater))
+            return orcapad_fail(ORCA_STATUS_INTERNAL_INVARIANT, operation,
+                                "document revision is exhausted");
+        OrcapadMutation mutation(*plater, "Repairing model object");
+        Slic3r::MeshRepairStats total;
+        size_t changed = 0;
+        for (Slic3r::ModelVolume *volume : object->volumes) {
+            Slic3r::MeshRepairStats stats;
+            std::string error;
+            if (!volume->repair(true, &stats, &error))
+                return orcapad_fail(ORCA_STATUS_INVALID_MODEL, operation,
+                                    error.empty() ? "the mesh cannot be repaired" : error.c_str());
+            if (stats.modified) ++changed;
+            total.welded_vertices += stats.welded_vertices;
+            total.removed_triangles += stats.removed_triangles;
+            total.reversed_shells += stats.reversed_shells;
+            total.filled_holes += stats.filled_holes;
+            total.removed_shells += stats.removed_shells;
+            total.self_intersections += stats.self_intersections;
+        }
+        const std::string json = nlohmann::json{
+            {"changed", changed > 0},
+            {"volumes", changed},
+            {"welded_vertices", total.welded_vertices},
+            {"removed_triangles", total.removed_triangles},
+            {"reversed_shells", total.reversed_shells},
+            {"filled_holes", total.filled_holes},
+            {"removed_shells", total.removed_shells},
+            {"self_intersections", total.self_intersections}}.dump();
+        if (!orcapad_copy_string(json.c_str(), out_json))
+            return orcapad_fail(ORCA_STATUS_OUT_OF_MEMORY, operation,
+                                "could not allocate the report");
+        if (changed == 0) { // nothing to undo either
+            *out_revision = plater->revision;
+            return orcapad_ok();
+        }
+        object->invalidate_bounding_box();
+        for (Slic3r::ModelInstance *instance : object->instances)
+            orcapad_rest_on_bed(object, instance);
         orcapad_touch_object(*plater, object_id);
         *out_revision = mutation.commit();
         return orcapad_ok();

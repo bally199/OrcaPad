@@ -134,6 +134,56 @@ final class WorkflowTests: XCTestCase {
         XCTAssertTrue(app.buttons["Add setting"].waitForExistence(timeout: 20))
     }
 
+    /// Calibration ▸ Pressure advance ▸ PA Pattern: a refused value, then
+    /// the test on the plate and its slice.
+    func testCalibration() {
+        launch(tab: "prepare")
+        XCTAssertTrue(combo.waitForExistence(timeout: 60))
+        waitUntilEnabled(combo, 60)
+        choosePrinter("Flashforge Creator 5 Pro 0.4 nozzle")
+        openCalibration("Temperature")
+        shot("calibration-temperature")
+        app.buttons["Cancel"].firstMatch.tap()
+        settle(1)
+        openCalibration("Pressure advance")
+        app.buttons["PA Pattern"].tap()
+        settle(1)
+        shot("calibration-pa")
+        let end = app.textFields["calibration.end"]
+        XCTAssertEqual(end.value as? String, "0.08")
+        replaceText(end, with: "0")
+        app.buttons["calibration.ok"].tap()
+        XCTAssertTrue(
+            app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'valid values'")).firstMatch
+                .waitForExistence(timeout: 10), "an impossible range was accepted")
+        replaceText(end, with: "0.06")
+        app.buttons["calibration.ok"].tap()
+        let slice = app.buttons["action.slice"]
+        waitUntilEnabled(slice, 30)
+        settle(3)
+        shot("calibration-plate")
+        slice.tap()
+        let print = app.buttons["action.print"]
+        XCTAssertTrue(print.waitForExistence(timeout: 240))
+        waitUntilEnabled(print, 240)
+        settle(4)
+        shot("calibration-preview")
+    }
+
+    private func openCalibration(_ name: String) {
+        if isPad {
+            app.buttons["menu.calibration"].tap()
+        } else {
+            app.buttons["menu.file"].tap()
+            app.buttons["Calibration"].tap()
+        }
+        let entry = app.buttons[name]
+        XCTAssertTrue(entry.waitForExistence(timeout: 10))
+        entry.tap()
+        XCTAssertTrue(app.buttons["calibration.ok"].waitForExistence(timeout: 20))
+        settle(1)
+    }
+
     /// A plugin from its project page to its own page in the Device tab, with
     /// a simulated printer: PLUGIN_LINK names the project (default: the
     /// FlashForge Device Tab, which is not part of this repository).

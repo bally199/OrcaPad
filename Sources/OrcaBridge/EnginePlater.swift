@@ -1585,6 +1585,30 @@ public final class EnginePlater: @unchecked Sendable {
         }
     }
 
+    /// Starts one of desktop's calibration tests on this EMPTY document:
+    /// the test model, desktop's changes to the edited presets, and what a
+    /// slice varies (`orca_plater_run_calibration` lists the parameters).
+    /// Returns desktop's notifications and the new scene.
+    public func runCalibration(
+        parameters: String,
+        presets: EnginePresets
+    ) throws -> (notes: [String], scene: SceneSnapshot) {
+        struct Report: Decodable { let notes: [String] }
+        let operation = "start calibration"
+        return try Self.withLockedHandles(plater: self, presets: presets) { platerHandle, presetHandle in
+            var owned = orca_owned_string()
+            defer { orca_owned_string_dispose(&owned) }
+            var revision: UInt64 = 0
+            let result = parameters.withCString {
+                orca_plater_run_calibration(platerHandle, presetHandle, $0, &owned, &revision)
+            }
+            try BridgeResult.consume(result, operation: operation)
+            let json = try consumeBridgeString(&owned, operation: operation).get()
+            let report = try JSONDecoder().decode(Report.self, from: Data(json.utf8))
+            return (report.notes, try snapshotLocked())
+        }
+    }
+
     /// Desktop "Slice all": every non-empty plate in order into ONE G-code
     /// file with `; ORCA_PLATE ... begin/end` markers between the plates.
     /// Each plate's section is plate-relative (like a per-plate export).

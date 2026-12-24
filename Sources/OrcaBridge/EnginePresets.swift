@@ -412,6 +412,55 @@ public final class EnginePresets: @unchecked Sendable {
         return .success(PrintVolume(minX: minX, minY: minY, maxX: maxX, maxY: maxY))
     }
 
+    /// What the calibration dialogs show about the edited presets.
+    public struct CalibrationInfo: Decodable, Equatable, Sendable {
+        public struct SpeedLimit: Decodable, Equatable, Sendable {
+            public let layerHeight: Double
+            public let speed: Double
+
+            enum CodingKeys: String, CodingKey {
+                case layerHeight = "layer_height"
+                case speed
+            }
+        }
+
+        public let isBelt: Bool
+        /// "marlin", "marlin2", "klipper", "reprap" or "other".
+        public let flavor: String
+        public let usesJunctionDeviation: Bool
+        public let shapers: [String]
+        /// The filament's limit, and the fastest outer wall it allows with
+        /// the model scaled to the nozzle, as it is, and at every layer
+        /// height the printer's processes use. Absent without a limit.
+        public let maxVolumetricSpeed: Double?
+        public let resized: SpeedLimit?
+        public let preset: SpeedLimit?
+        public let profiles: [SpeedLimit]?
+
+        enum CodingKeys: String, CodingKey {
+            case isBelt = "belt"
+            case flavor
+            case usesJunctionDeviation = "junction_deviation"
+            case shapers
+            case maxVolumetricSpeed = "max_volumetric_speed"
+            case resized, preset, profiles
+        }
+    }
+
+    public func calibrationInfo() -> Result<CalibrationInfo, BridgeError> {
+        let operation = "EnginePresets.calibrationInfo"
+        lock.lock(); defer { lock.unlock() }
+        guard let handle else { return .failure(invalidHandle(operation)) }
+        var owned = orca_owned_string()
+        if let error = bridgeFailure(operation: operation, call: {
+            orca_presets_calibration_info(handle, &owned)
+        }) {
+            orca_owned_string_dispose(&owned)
+            return .failure(error)
+        }
+        return decodeOwnedJSON(&owned, as: CalibrationInfo.self, operation: operation)
+    }
+
     public func bedType() -> Result<BedTypeState, BridgeError> {
         let operation = "EnginePresets.bedType"
         lock.lock(); defer { lock.unlock() }

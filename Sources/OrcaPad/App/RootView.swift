@@ -48,11 +48,14 @@ enum AppTab: Hashable {
 struct RootView: View {
     @Environment(AppEnvironment.self) private var environment
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var selectedTab: AppTab = RootView.initialTab
     @State private var newProjectConfirmation = false
     @State private var preferencesPresented = false
     @State private var aboutPresented = false
     @State private var pluginsPresented = false
+    /// The calibration test whose dialog is open.
+    @State private var calibration: CalibrationTest?
     /// The app was in the background: plugins may need their sockets back.
     @State private var wasInBackground = false
     @State private var showDebugOverlay = false
@@ -88,10 +91,14 @@ struct RootView: View {
                     onOpenProject: { requestOpenProject($0) },
                     onOpenModel: { importModels([$0]) },
                     onRequest: { request($0) },
+                    onCalibrate: { calibration = $0 },
                     onPlugins: { pluginsPresented = true },
                     onPreferences: { preferencesPresented = true },
                     onAbout: { aboutPresented = true }
                 )
+                if sizeClass == .regular {
+                    CalibrationMenu { calibration = $0 }
+                }
             }
             TabView(selection: $selectedTab) {
                 HomeView(
@@ -281,6 +288,9 @@ struct RootView: View {
         .sheet(isPresented: $preferencesPresented) { PreferencesScreen() }
         .sheet(isPresented: $aboutPresented) { AboutView() }
         .sheet(isPresented: $pluginsPresented) { PluginsSheet() }
+        .sheet(item: $calibration) { test in
+            CalibrationSheet(test: test) { selectedTab = .prepare }
+        }
         .confirmationDialog(
             "Open project?",
             isPresented: Binding(

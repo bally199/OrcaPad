@@ -509,6 +509,28 @@ final class PresetStore {
         return result
     }
 
+    /// What the calibration dialogs show about the current presets.
+    func calibrationInfo() async -> EnginePresets.CalibrationInfo? {
+        guard let engine, isReady else { return nil }
+        let result = await BackgroundWork.run(operation: "read calibration info") {
+            try engine.calibrationInfo().get()
+        }
+        switch result {
+        case .success(let info):
+            return info
+        case .failure(let failure):
+            status.report(.presets, failure: failure)
+            return nil
+        }
+    }
+
+    /// A calibration test changed the edited presets: read them again.
+    func reloadAfterCalibration() async {
+        isSelecting = true
+        defer { isSelecting = false }
+        _ = await refreshFromEngine()
+    }
+
     /// Selects the preset of `kind`. Returns whether the engine committed
     /// the selection (the caller of the Transfer continuation needs to know
     /// before re-applying captured values).

@@ -761,6 +761,41 @@ orca_result orca_plater_instance_set_auto_drop(orca_plater *plater,
                                                uint8_t auto_drop,
                                                orca_revision *out_revision);
 
+/// Desktop "Align/Distribute" (ABI v45; GLGizmoAlignment). `kind`:
+/// 0-2 distribute along X / Y / Z, 3-5 align X min / center / max,
+/// 6-8 the same in Y, 9-11 in Z. Two or more instances are placed by the
+/// boxes of their model parts; one instance has its parts placed instead.
+/// Too few items (2 to align, 3 to distribute) is INVALID_ARGUMENT. Objects
+/// that rest on the bed do so again afterwards. One undo step.
+orca_result orca_plater_align(orca_plater *plater,
+                              const orca_object_id *object_ids,
+                              const orca_instance_id *instance_ids,
+                              int32_t count, int32_t kind,
+                              orca_revision *out_revision);
+/// Desktop Mesh Boolean gizmo (ABI v45) on two parts of one object.
+/// `operation`: 0 union, 1 difference (source minus tool), 2 intersection.
+/// The result takes the source's place, name and settings and keeps the
+/// painting of both where it still fits; union always removes the tool, the
+/// others when `delete_tool`. INVALID_MODEL when the parts cannot be
+/// combined (they do not touch, or a mesh is broken): nothing changes.
+orca_result orca_plater_volume_boolean(orca_plater *plater,
+                                       orca_object_id object_id,
+                                       orca_volume_id source_id,
+                                       orca_volume_id tool_id,
+                                       int32_t operation, uint8_t delete_tool,
+                                       orca_volume_id *out_volume_id,
+                                       orca_revision *out_revision);
+/// Desktop "Fix Model" (ABI v45): repairs the meshes of an object, keeping
+/// painting. `out_json` is { "changed", "volumes", "welded_vertices",
+/// "removed_triangles", "reversed_shells", "filled_holes", "removed_shells",
+/// "self_intersections" }; "changed" false means there was nothing to fix
+/// and the document is as it was. INVALID_MODEL with the engine's reason
+/// when no solid can be built: nothing changes.
+orca_result orca_plater_object_repair(orca_plater *plater,
+                                      orca_object_id object_id,
+                                      orca_owned_string *out_json,
+                                      orca_revision *out_revision);
+
 /// Desktop context "Drop": rests the object on the bed now (one undo
 /// step), regardless of the auto-drop flag.
 orca_result orca_plater_object_drop(orca_plater *plater, orca_object_id object_id,

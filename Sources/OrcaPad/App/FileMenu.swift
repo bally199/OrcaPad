@@ -21,6 +21,7 @@ struct FileMenu: View {
     let onOpenProject: (URL) -> Void
     let onOpenModel: (URL) -> Void
     let onRequest: (PlateRequest) -> Void
+    let onCalibrate: (CalibrationTest) -> Void
     let onPlugins: () -> Void
     let onPreferences: () -> Void
     let onAbout: () -> Void
@@ -53,6 +54,14 @@ struct FileMenu: View {
             }
             .disabled(isEmpty)
             Divider()
+            // An iPad has room for desktop's own Calibration menu.
+            if sizeClass != .regular {
+                Menu {
+                    CalibrationMenuItems(onSelect: onCalibrate)
+                } label: {
+                    Label("Calibration", systemImage: "gauge.with.needle")
+                }
+            }
             Button {
                 Task { await environment.presets.checkLegacyFilaments(byUser: true) }
             } label: {
