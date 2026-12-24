@@ -12,6 +12,9 @@
 # Environment:
 #   XCODEGEN   path to the xcodegen binary (default: from PATH)
 #   OUT_DIR    where screenshots and logs are written (default: <repo>/build/screens)
+#   DERIVED    derived data to reuse between runs (default: a fresh one)
+#   ONLY       stop after "build", or test one device: "ipad" or "iphone"
+#   TESTS      run these test methods only (space separated)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -27,6 +30,7 @@ step() { echo "==> $*"; }
     fail "Prebuilt/OrcaBridgeCore.xcframework has no simulator slice"
 rm -rf "$WORK"
 mkdir -p "$WORK" "$OUT_DIR"
+DERIVED="${DERIVED:-$WORK/dd}"
 # Every dotted name in the sources that is not one of our own identifiers:
 # testIconsExist looks each up as an SF Symbol.
 grep -rhoE --include='*.swift' '"[a-z][a-z0-9]*([.][a-z0-9]+)+"' "$ROOT/Sources/OrcaPad" | tr -d '"' |
@@ -42,14 +46,18 @@ step "building the app and its UI tests for the simulator"
 # so nothing here can cover a signed-in Orca Cloud session.
 xcodebuild -project "$ROOT/Distribution/OrcaPad.xcodeproj" -scheme OrcaPadApp \
     -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-    -derivedDataPath "$WORK/dd" \
+    -derivedDataPath "$DERIVED" \
     ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
     CODE_SIGN_IDENTITY="" CODE_SIGN_STYLE=Manual \
     DEVELOPMENT_TEAM="" PROVISIONING_PROFILE_SPECIFIER="" \
     build-for-testing
-XCTESTRUN="$(ls "$WORK"/dd/Build/Products/*.xctestrun 2>/dev/null | head -1)"
+XCTESTRUN="$(ls -t "$DERIVED"/Build/Products/*.xctestrun 2>/dev/null | head -1)"
 [ -n "$XCTESTRUN" ] || fail "no .xctestrun was built"
+"$ROOT/Distribution/install-python.sh" "$DERIVED/Build/Products/Debug-iphonesimulator/OrcaPad.app" simulator
+[ "${ONLY:-}" != build ] || { step "built; no tests asked for"; exit 0; }
+SELECTED=()
+for test in ${TESTS:-}; do SELECTED+=("-only-testing:OrcaPadUITests/WorkflowTests/$test"); done
 
 # limited <seconds> <command...>: run a command, killed if it outlives the
 # limit (simctl occasionally hangs; macOS has no timeout).
@@ -85,13 +93,14 @@ cat "$WORK/devices.txt"
 FAILED=""
 # (fd 3: simctl must not swallow the device list from stdin)
 while IFS=$'\t' read -r label devtype runtime devname runtimename <&3; do
+    [ -z "${ONLY:-}" ] || [ "$ONLY" = "$label" ] || continue
     step "$label: $devname on $runtimename"
     UDID="$(xcrun simctl create "orcapad-$label" "$devtype" "$runtime")"
     xcrun simctl boot "$UDID"
     xcrun simctl bootstatus "$UDID" -b >/dev/null
     TEST_RUNNER_SHOTS_DIR="$OUT_DIR" limited 1500 xcodebuild test-without-building \
         -xctestrun "$XCTESTRUN" -destination "id=$UDID" \
-        -parallel-testing-enabled NO \
+        -parallel-testing-enabled NO ${SELECTED[@]+"${SELECTED[@]}"} \
         -resultBundlePath "$WORK/$label.xcresult" < /dev/null \
         > "$OUT_DIR/$label-tests.log" 2>&1 || FAILED="$FAILED $label"
     grep -E "^Test Case .*(passed|failed|skipped)|error: -|: error:" "$OUT_DIR/$label-tests.log" || true

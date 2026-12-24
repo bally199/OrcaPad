@@ -22,6 +22,8 @@ final class AppEnvironment {
     let profileUpdates: ProfileUpdates
     /// The Orca Cloud account (Home page sign-in).
     let cloud: OrcaCloudStore
+    /// OrcaSlicer's Python plugins.
+    let plugins: PluginStore
     private(set) var isBootstrapping = false
     /// Top bar ▸ Print plate: asks the Device page to open its send sheet
     /// (the Device page clears it once handled, or when it is left).
@@ -66,6 +68,7 @@ final class AppEnvironment {
         printers = PrinterStore(status: status)
         profileUpdates = ProfileUpdates(status: status)
         cloud = OrcaCloudStore(status: status)
+        plugins = PluginStore(status: status)
         // Preset operations must REJECT (not silently queue) while the
         // engine is slicing — they would park on the engine mutex for the
         // whole slice and apply minutes later.
@@ -79,6 +82,10 @@ final class AppEnvironment {
         // The signed-in account decides which preset folder is shown.
         cloud.onAccountChanged = { [weak self] account in
             await self?.cloudAccountChanged(account)
+        }
+        plugins.environment = self
+        printHost.onUploadEvent = { [weak self] event, file, failure in
+            self?.plugins.notify(event, name: file, failed: failure != nil, message: failure ?? "")
         }
         printHost.onSimplyPrintTokenRefreshed = { [weak self] token in
             Task { await self?.updateCloudHostAPIKey(hostType: "simplyprint", apiKey: token) }
@@ -252,6 +259,10 @@ final class AppEnvironment {
             await document.syncBed(volume)
         }
         await restoreAutosaveIfNeeded()
+        // Plugins see the printers and presets, so both come first. They
+        // start beside the rest: one may be waiting for the user's answer.
+        if let engine = presets.engineForSlicing { await printers.reload(presets: engine) }
+        Task { await plugins.startEnabled() }
         await checkProfileUpdatesAtLaunch()
         await cloud.restore()
         if cloud.isSignedIn {

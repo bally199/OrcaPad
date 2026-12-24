@@ -99,7 +99,8 @@ final class ProfileUpdates {
     )!
     /// The pinned engine's own version string (upstream version.inc
     /// SoftFever_VERSION — what the desktop sends as `orca_version`).
-    private static let orcaVersion = "2.5.4"
+    nonisolated static let engineVersion = "2.5.4"
+    private static let orcaVersion = engineVersion
 
     private static let lastCheckKey = "profiles.lastCheck"
     private static let installedVersionKey = "profiles.installedVersion"

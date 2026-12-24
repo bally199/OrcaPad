@@ -9085,7 +9085,9 @@ orca_result orca_physical_printer_upsert(orca_presets *presets, const char *name
     const auto is_http = [](const std::string &value) {
         return value.rfind("http://", 0) == 0 || value.rfind("https://", 0) == 0;
     };
-    if (!is_http(url))
+    // A device page can come before the address: a plugin's setup page asks
+    // for it.
+    if ((url[0] || !webui_url[0]) && !is_http(url))
         return orcapad_fail(ORCA_STATUS_INVALID_ARGUMENT, operation,
                             "print host URL must start with http:// or https://");
     if (webui_url[0] && !is_http(webui_url))

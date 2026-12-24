@@ -67,7 +67,7 @@ static struct {
 
 // ------------------------------------------------------------------ state
 
-static orca_python_host g_host;
+static opy_host g_host;
 static bool g_started;
 static char g_home[PATH_MAX];
 static char g_modules[PATH_MAX];
@@ -363,7 +363,7 @@ static bool canonical(const char *path, char out[PATH_MAX]) {
     return realpath(path, out) != NULL;
 }
 
-char *orca_python_start(const orca_python_paths *paths, orca_python_host host) {
+char *opy_start(const opy_paths *paths, opy_host host) {
     if (g_started) return NULL;
     if (!canonical(paths->home, g_home) || !canonical(paths->modules, g_modules) ||
         !canonical(paths->plugins, g_plugins) || !canonical(paths->temporary, g_temporary))
@@ -410,7 +410,7 @@ char *orca_python_start(const orca_python_paths *paths, orca_python_host host) {
     return failure;
 }
 
-char *orca_python_call(const char *plugin, const char *function, const char *json) {
+char *opy_call(const char *plugin, const char *function, const char *json) {
     if (!g_started) return quoted_error("RuntimeError", "Python is not running");
     if (strlen(plugin) >= KEY_MAX) return quoted_error("ValueError", "plugin name is too long");
     char previous[KEY_MAX];

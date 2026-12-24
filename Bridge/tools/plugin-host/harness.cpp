@@ -62,9 +62,9 @@ static char *host(const char *plugin, const char *method, const char *text) {
 
 int main(int argc, char **argv) {
     if (argc != 7) return 2;
-    orca_python_paths paths{argv[1], argv[2], argv[3], argv[4], argv[5], argv[6]};
+    opy_paths paths{argv[1], argv[2], argv[3], argv[4], argv[5], argv[6]};
     g_state = {{"plugins", argv[4]}, {"granted", json::object()}, {"config", json::object()}, {"presets", json::object()}};
-    char *failure = orca_python_start(&paths, host);
+    char *failure = opy_start(&paths, host);
     std::cout << json{{"started", failure ? failure : ""}}.dump() << std::endl;
     if (failure) return 1;
     for (std::string line; std::getline(std::cin, line);) {
@@ -77,7 +77,7 @@ int main(int argc, char **argv) {
             std::lock_guard<std::mutex> lock(g_mutex);
             std::cout << json{{"events", g_events}, {"state", g_state}}.dump() << std::endl;
         } else {
-            char *result = orca_python_call(in.value("plugin", "").c_str(), in["call"].get<std::string>().c_str(),
+            char *result = opy_call(in.value("plugin", "").c_str(), in["call"].get<std::string>().c_str(),
                                             in["args"].dump().c_str());
             std::cout << json{{"result", json::parse(result)}}.dump() << std::endl;
             free(result);

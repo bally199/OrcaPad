@@ -23,7 +23,7 @@ let package = Package(
     targets: [
         .target(
             name: "OrcaPad",
-            dependencies: ["OrcaBridge"],
+            dependencies: ["OrcaBridge", "OrcaPython"],
             resources: [
                 // OrcaSlicer system profiles (JSON-only subset, upstream tag).
                 // data_dir() points here — PresetBundle reads <dir>/system/…
@@ -41,6 +41,9 @@ let package = Package(
                 .interoperabilityMode(.Cxx)
             ]
         ),
+        // Host of OrcaSlicer's Python plugins; loads CPython at run time from
+        // the framework Distribution/install-python.sh puts into the app.
+        .target(name: "OrcaPython"),
         // Untouched upstream engine + C++ Bridge boundary, cross-built by
         // Bridge/build-core.sh and packaged as a static xcframework.
         .binaryTarget(

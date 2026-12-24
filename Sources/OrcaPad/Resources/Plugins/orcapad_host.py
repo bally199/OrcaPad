@@ -16,11 +16,13 @@ import importlib.util
 import itertools
 import json
 import re
+import socket
 import sys
 import threading
 import time
 import traceback
 import types
+import weakref
 
 import _orcapad
 
@@ -101,6 +103,34 @@ def _bootstrap_inner(self):
     _thread_bootstrap(self)
 
 
+# iOS takes the sockets of a suspended app. Remember who listens where, so the
+# app can restart those plugins when it comes back.
+_listeners = []
+_socket_listen = socket.socket.listen
+
+
+def _listen(self, *arguments):
+    _socket_listen(self, *arguments)
+    _listeners.append((_current_plugin(), weakref.ref(self), self.getsockname()))
+
+
+def _dead_listeners():
+    dead = set()
+    for entry in list(_listeners):
+        key, reference, address = entry
+        listener = reference()
+        if listener is None or listener.fileno() < 0:
+            _listeners.remove(entry)
+            continue
+        try:
+            with socket.create_connection((address[0].replace("0.0.0.0", "127.0.0.1"), address[1]), 1):
+                pass
+        except OSError:
+            dead.add(key)
+    return sorted(dead.intersection(_loaded))
+
+
+socket.socket.listen = _listen
 threading.Thread.start = _start
 threading.Thread._bootstrap_inner = _bootstrap_inner
 
@@ -788,7 +818,7 @@ _FUNCTIONS = {
     "load": _load, "unload": _unload, "execute": _execute, "page": _page,
     "page_message": _page_message, "config_ui": _config_ui, "default_config": _default_config,
     "lifecycle": _lifecycle, "window_event": _window_event,
-    "notification_action": _notification_action,
+    "notification_action": _notification_action, "dead_listeners": _dead_listeners,
     "version": lambda: sys.version.split()[0],
 }
 

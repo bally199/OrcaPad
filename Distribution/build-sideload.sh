@@ -79,6 +79,8 @@ xcodebuild -project "$ROOT/Distribution/OrcaPad.xcodeproj" -scheme OrcaPadApp \
 APP="$ARCHIVE/Products/Applications/OrcaPad.app"
 PLIST="$APP/Info.plist"
 [ -d "$APP" ] || fail "archive has no Products/Applications/OrcaPad.app"
+step "adding Python for plugins"
+"$ROOT/Distribution/install-python.sh" "$APP" device
 step "checking the built app"
 EXE="$APP/$($PLISTBUDDY -c 'Print :CFBundleExecutable' "$PLIST")"
 [ -f "$EXE" ] || fail "no executable in the app bundle"

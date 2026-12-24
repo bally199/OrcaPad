@@ -32,6 +32,8 @@ final class PrinterWebSession: NSObject {
     /// (scoped AGENTS.md exception — OrcaPad's own UI stays native, and the
     /// printer's page must not turn the view into a general browser).
     private var allowedHost: String?
+    /// The printer behind a plugin's page, which may link to it.
+    @ObservationIgnored var linkedHost: String?
 
     override init() {
         let configuration = WKWebViewConfiguration()
@@ -44,6 +46,7 @@ final class PrinterWebSession: NSObject {
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init()
         webView.navigationDelegate = self
+        webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
         webView.scrollView.contentInsetAdjustmentBehavior = .automatic
     }
@@ -120,7 +123,7 @@ extension PrinterWebSession: WKNavigationDelegate {
         guard let scheme = url.scheme?.lowercased(),
               scheme == "http" || scheme == "https" else { return false }
         guard let host = url.host?.lowercased() else { return false }
-        return host == allowedHost
+        return host == allowedHost || host == linkedHost?.lowercased()
     }
 
     private func openExternally(_ url: URL) async {
@@ -163,6 +166,20 @@ extension PrinterWebSession: WKNavigationDelegate {
             await openExternally(url)
         }
         return nil
+    }
+}
+
+extension PrinterWebSession: WKUIDelegate {
+    func webView(
+        _ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo
+    ) async {
+        _ = await PluginDialogs.message(title: "", text: message, buttons: "ok")
+    }
+
+    func webView(
+        _ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo
+    ) async -> Bool {
+        await PluginDialogs.message(title: "", text: message, buttons: "ok_cancel") == "ok"
     }
 }
 

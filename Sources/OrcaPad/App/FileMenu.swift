@@ -21,6 +21,7 @@ struct FileMenu: View {
     let onOpenProject: (URL) -> Void
     let onOpenModel: (URL) -> Void
     let onRequest: (PlateRequest) -> Void
+    let onPlugins: () -> Void
     let onPreferences: () -> Void
     let onAbout: () -> Void
 
@@ -56,6 +57,9 @@ struct FileMenu: View {
                 Task { await environment.presets.checkLegacyFilaments(byUser: true) }
             } label: {
                 Label("Migrate Filament Presets", systemImage: "arrow.triangle.2.circlepath")
+            }
+            Button(action: onPlugins) {
+                Label("Plugins…", systemImage: "puzzlepiece.extension")
             }
             Button(action: onPreferences) {
                 Label("Preferences…", systemImage: "gearshape")

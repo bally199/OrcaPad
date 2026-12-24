@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (c) 2026 OrcaPad contributors
+
+# Quick build while working: one job on the self-hosted Mac, which keeps its
+# engine slices and derived data in ~/.orcapad-ci between runs, so only what
+# changed is rebuilt. Runs for pushes to wip/**; no IPA, no audit (that is
+# sideload.yml's work).
+#
+# The commit message chooses what happens after the build:
+#   [ipad] or [iphone]   run the UI tests on that simulator
+#   [test:testPages]     only these test methods (may repeat)
+# Without one of them the job stops once everything compiles.
+name: Quick build
+
+on:
+  push:
+    branches: ['wip/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quick-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quick:
+    name: Quick build
+    if: vars.MACOS_RUNNER == 'self-hosted'
+    runs-on: self-hosted
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          clean: false # unchanged files keep their dates: incremental builds
+      - name: Select the newest Xcode on the machine
+        run: ./.github/scripts/select-xcode.sh
+      - name: Engine slice
+        env:
+          KEY: ${{ hashFiles('Bridge/engine-cxx/**', 'Bridge/shim/**', 'Bridge/engine-sources.sh', 'Bridge/build-core.sh', 'Bridge/build-xcframework.sh', 'Bridge/tools/fetch-host-headers.sh', 'Bridge/tools/gen_nlopt.py', 'Bridge/tools/fetch-occt.sh') }}
+          ORCAPAD_CC_LAUNCHER: ccache
+          ORCAPAD_SLICES: simulator
+        run: |
+          pin="$(git rev-parse HEAD:upstream/orcaslicer)"
+          keep="$HOME/.orcapad-ci/engine/$pin-$KEY"
+          if [ ! -d "$keep" ]; then
+            git submodule update --init --depth 1 upstream/orcaslicer
+            brew list ccache gmp mpfr bash >/dev/null 2>&1 || brew install bash ccache gmp mpfr
+            export CCACHE_DIR="$HOME/.orcapad-ci/ccache"
+            "$(brew --prefix)/bin/bash" ./Bridge/build-xcframework.sh --slices-only
+            mkdir -p "$keep"
+            cp -R Bridge/build-slices/ios-arm64-simulator "$keep/"
+            ls -dt "$HOME"/.orcapad-ci/engine/* | tail -n +5 | xargs rm -rf
+          fi
+          rm -rf Bridge/build-slices Prebuilt/OrcaBridgeCore.xcframework
+          mkdir -p Bridge/build-slices
+          cp -Rp "$keep/ios-arm64-simulator" Bridge/build-slices/
+          "$(brew --prefix)/bin/bash" ./Bridge/build-xcframework.sh --assemble "$PWD/Prebuilt"
+      - name: Build, and test what the commit message asks for
+        env:
+          MESSAGE: ${{ github.event.head_commit.message }}
+          OUT_DIR: ${{ runner.temp }}/screens
+          XCODEGEN_VERSION: 2.46.0
+          XCODEGEN_SHA256: 4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
+        run: |
+          tool="$HOME/.orcapad-ci/xcodegen-$XCODEGEN_VERSION"
+          if [ ! -x "$tool/xcodegen/bin/xcodegen" ]; then
+            mkdir -p "$tool"
+            curl -fsSL -o "$tool/x.zip" "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
+            echo "$XCODEGEN_SHA256  $tool/x.zip" | shasum -a 256 -c -
+            ditto -x -k "$tool/x.zip" "$tool"
+          fi
+          rm -rf "$OUT_DIR"
+          export XCODEGEN="$tool/xcodegen/bin/xcodegen" DERIVED="$HOME/.orcapad-ci/derived" ONLY=build
+          case "$MESSAGE" in *'[ipad]'*) ONLY=ipad ;; *'[iphone]'*) ONLY=iphone ;; esac
+          TESTS="$(printf '%s' "$MESSAGE" | grep -oE '\[test:[A-Za-z]+\]' | sed -E 's/\[test:(.*)\]/\1/' | tr '\n' ' ' || true)"
+          export TESTS
+          ./Distribution/sim-screenshots.sh
+      - name: Attach the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: simulator-screenshots
+          path: ${{ runner.temp }}/screens
+          if-no-files-found: ignore
+          retention-days: 3

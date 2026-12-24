@@ -70,10 +70,20 @@ final class PrinterStore {
         }
     }
 
+    /// Stores a change made on the user's behalf (a plugin's): waits for its
+    /// turn and leaves the shown printer as it is.
+    @discardableResult
+    func update(_ record: Record, presets engine: EnginePresets) async -> Bool {
+        while isSaving {
+            do { try await Task.sleep(for: .milliseconds(50)) } catch { return false }
+        }
+        return await save(record, presets: engine, selecting: selectedName == nil)
+    }
+
     /// Creates or updates `record` (keyed by name). Returns whether the
     /// engine stored it.
     @discardableResult
-    func save(_ record: Record, presets engine: EnginePresets) async -> Bool {
+    func save(_ record: Record, presets engine: EnginePresets, selecting: Bool = true) async -> Bool {
         guard !isSaving else {
             status.report(.device, "save printer blocked: another save is running")
             return false
@@ -92,7 +102,7 @@ final class PrinterStore {
         isSaving = false
         switch result {
         case .success:
-            select(record.name)
+            if selecting { select(record.name) }
             await reload(presets: engine)
             status.report(.device, "\(record.name): saved")
             return true
@@ -195,5 +205,11 @@ final class PrinterStore {
             request.setValue(printer.apiKey, forHTTPHeaderField: "X-Api-Key")
         }
         return request
+    }
+}
+
+extension EnginePresets.PhysicalPrinterRecord {
+    func with(webUI: String) -> Self {
+        Self(name: name, hostType: hostType, url: url, webUI: webUI, apiKey: apiKey, presetNames: presetNames)
     }
 }

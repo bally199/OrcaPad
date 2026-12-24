@@ -166,7 +166,7 @@ struct DeviceTabView: View {
     private func webContent(printer: PrinterStore.Record, url: URL) -> some View {
         PrinterWebView(session: session)
             .overlay(alignment: .top) {
-                if session.isLoading {
+                if session.isLoading || waitsForPlugin(url) {
                     ProgressView()
                         .padding(8)
                         .background(.ultraThinMaterial, in: Capsule())
@@ -174,7 +174,7 @@ struct DeviceTabView: View {
                 }
             }
             .overlay {
-                if let failure = session.failure {
+                if let failure = session.failure, !waitsForPlugin(url) {
                     ContentUnavailableView {
                         Label("\(printer.name) is unreachable", systemImage: "wifi.exclamationmark")
                     } description: {
@@ -187,9 +187,24 @@ struct DeviceTabView: View {
                     .background(.background)
                 }
             }
-            .task(id: url) {
+            .task(id: PageLoad(url: url, generation: PluginStore.isLoopback(url) ? environment.plugins.generation : 0)) {
+                guard !waitsForPlugin(url) else { return }
+                // A plugin's monitor links to the printer's own page.
+                session.linkedHost = URL(string: printer.url)?.host()
+                let isRestart = PluginStore.isLoopback(url) && session.currentRequest?.url == url
                 session.show(PrinterStore.webUIRequest(for: printer, url: url))
+                if isRestart { session.reload() }
             }
+    }
+
+    private struct PageLoad: Hashable {
+        let url: URL
+        let generation: Int
+    }
+
+    /// The page is served by a plugin that is still starting.
+    private func waitsForPlugin(_ url: URL) -> Bool {
+        PluginStore.isLoopback(url) && environment.plugins.isStarting
     }
 
     // MARK: Top bar (Plate-style wide pill)

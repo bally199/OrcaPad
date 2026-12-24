@@ -14,6 +14,7 @@ enum StatusSubsystem: String, CaseIterable, Hashable, Sendable {
     case preview = "preview"
     case device = "device"
     case cloud = "cloud"
+    case plugins = "plugins"
 }
 
 enum AppFailure: Error, LocalizedError, Sendable {

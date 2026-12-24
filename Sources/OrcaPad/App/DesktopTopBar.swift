@@ -8,6 +8,8 @@ import SwiftUI
 /// accent colour, and the Slice / Print actions on the right.
 struct DesktopTopBar<Leading: View>: View {
     @Binding var selection: AppTab
+    /// Pages of plugins, after the desktop's own.
+    let pages: [PluginPage]
     let onPrint: () -> Void
     @ViewBuilder let leading: Leading
 
@@ -16,7 +18,28 @@ struct DesktopTopBar<Leading: View>: View {
     var body: some View {
         HStack(spacing: 0) {
             leading
-            ForEach(AppTab.allCases, id: \.self) { tab in
+            if pages.isEmpty || sizeClass == .regular {
+                tabs
+            } else {
+                // A phone has no room for more: the row scrolls.
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 0) { tabs }
+                }
+                .withoutScrollEdgeEffect()
+            }
+            Spacer(minLength: 4)
+            TopBarActions(onPrint: onPrint)
+        }
+        .padding(.horizontal, sizeClass == .regular ? 8 : 4)
+        .frame(maxWidth: .infinity)
+        .background(DesktopTheme.barBackground.ignoresSafeArea(edges: .top))
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(DesktopTheme.separator).frame(height: 1)
+        }
+    }
+
+    private var tabs: some View {
+            ForEach(AppTab.builtIn + pages.map(AppTab.plugin), id: \.self) { tab in
                 Button {
                     selection = tab
                 } label: {
@@ -38,16 +61,7 @@ struct DesktopTopBar<Leading: View>: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(selection == tab ? .isSelected : [])
-                .accessibilityIdentifier("tab.\(tab.rawValue)")
+                .accessibilityIdentifier("tab.\(tab.id)")
             }
-            Spacer(minLength: 4)
-            TopBarActions(onPrint: onPrint)
-        }
-        .padding(.horizontal, sizeClass == .regular ? 8 : 4)
-        .frame(maxWidth: .infinity)
-        .background(DesktopTheme.barBackground.ignoresSafeArea(edges: .top))
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(DesktopTheme.separator).frame(height: 1)
-        }
     }
 }

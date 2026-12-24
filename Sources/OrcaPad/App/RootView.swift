@@ -5,14 +5,29 @@ import SwiftUI
 
 /// The desktop application's pages, in top-bar order. Prepare is the 3D
 /// plate with the printer / filament / process sidebar (desktop "Prepare").
-enum AppTab: String, Hashable, CaseIterable {
+/// Plugins add pages of their own after these.
+enum AppTab: Hashable {
     case home
     case prepare
     case preview
     case device
+    case plugin(PluginPage)
+
+    static let builtIn: [AppTab] = [.home, .prepare, .preview, .device]
+
+    init?(name: String) {
+        guard let tab = Self.builtIn.first(where: { $0.id == name }) else { return nil }
+        self = tab
+    }
+
+    var id: String {
+        if case .plugin(let page) = self { return page.id }
+        return title.lowercased()
+    }
 
     var title: String {
         switch self {
+        case .plugin(let page): return page.capability
         case .home: return "Home"
         case .prepare: return "Prepare"
         case .preview: return "Preview"
@@ -37,6 +52,9 @@ struct RootView: View {
     @State private var newProjectConfirmation = false
     @State private var preferencesPresented = false
     @State private var aboutPresented = false
+    @State private var pluginsPresented = false
+    /// The app was in the background: plugins may need their sockets back.
+    @State private var wasInBackground = false
     @State private var showDebugOverlay = false
     @State private var devicePresses: [Date] = []
     /// Tip of the Day (app.tips): shown ONCE per launch when enabled.
@@ -57,17 +75,20 @@ struct RootView: View {
     /// the CI simulator screenshots.
     private static var initialTab: AppTab {
         UserDefaults.standard.string(forKey: "orcapad.initialTab")
-            .flatMap(AppTab.init(rawValue:)) ?? .home
+            .flatMap(AppTab.init(name:)) ?? .home
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            DesktopTopBar(selection: tabSelection, onPrint: printPlate) {
+            DesktopTopBar(
+                selection: tabSelection, pages: environment.plugins.pages, onPrint: printPlate
+            ) {
                 FileMenu(
                     onNewProject: { requestNewProject() },
                     onOpenProject: { requestOpenProject($0) },
                     onOpenModel: { importModels([$0]) },
                     onRequest: { request($0) },
+                    onPlugins: { pluginsPresented = true },
                     onPreferences: { preferencesPresented = true },
                     onAbout: { aboutPresented = true }
                 )
@@ -94,6 +115,12 @@ struct RootView: View {
                     .toolbar(.hidden, for: .tabBar)
                     .tabItem { Label("Device", systemImage: "printer") }
                     .tag(AppTab.device)
+                ForEach(environment.plugins.pages) { page in
+                    PluginPageView(page: page)
+                        .toolbar(.hidden, for: .tabBar)
+                        .tabItem { Label(page.capability, systemImage: "puzzlepiece.extension") }
+                        .tag(AppTab.plugin(page))
+                }
             }
         }
         .background(DesktopTheme.barBackground.ignoresSafeArea())
@@ -173,6 +200,25 @@ struct RootView: View {
             }
         }
         .animation(.snappy, value: environment.status.alert)
+        .overlay(alignment: .top) {
+            if let notice = environment.plugins.notice, environment.status.alert == nil {
+                PluginNoticeBanner(notice: notice, store: environment.plugins)
+                    .padding(.top, 6)
+                    .padding(.horizontal, 16)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .animation(.snappy, value: environment.plugins.notice)
+        .onChange(of: environment.plugins.pages) { _, pages in
+            // Its plugin was switched off while its page was shown.
+            if case .plugin(let page) = selectedTab, !pages.contains(page) { selectedTab = .device }
+        }
+        .onChange(of: environment.presets.selection.machine) { _, name in
+            environment.plugins.notify("PresetSelected", name: name)
+        }
+        .onChange(of: environment.printers.selectedName) { _, name in
+            environment.plugins.notify("PresetSelected", name: name ?? "")
+        }
         .preferredColorScheme(.dark)
         .onChange(of: environment.presets.printVolume) { _, volume in
             // Machine selection changed the bed: re-derive the plate grid.
@@ -194,7 +240,11 @@ struct RootView: View {
             // Session autosave: best-effort 3MF snapshot before suspension
             // (desktop auto-backup subset; restore happens on next launch).
             if phase == .background {
+                wasInBackground = true
                 Task { await environment.autosaveSession() }
+            } else if phase == .active, wasInBackground {
+                wasInBackground = false
+                Task { await environment.plugins.resume() }
             }
         }
         // Interval autosave (files.auto-backup): a repeating timer while
@@ -230,6 +280,7 @@ struct RootView: View {
         }
         .sheet(isPresented: $preferencesPresented) { PreferencesScreen() }
         .sheet(isPresented: $aboutPresented) { AboutView() }
+        .sheet(isPresented: $pluginsPresented) { PluginsSheet() }
         .confirmationDialog(
             "Open project?",
             isPresented: Binding(
@@ -325,7 +376,7 @@ struct RootView: View {
     }
 
     private func stepTab(_ step: Int) {
-        let tabs = AppTab.allCases
+        let tabs = AppTab.builtIn + environment.plugins.pages.map(AppTab.plugin)
         guard let index = tabs.firstIndex(of: selectedTab) else { return }
         selectedTab = tabs[(index + step + tabs.count) % tabs.count]
     }
@@ -343,6 +394,7 @@ struct RootView: View {
 
     private func startNewProject() async {
         await environment.document.newProject(bed: environment.presets.printVolume)
+        environment.plugins.notify("NewProject")
         selectedTab = .prepare
     }
 
@@ -379,6 +431,7 @@ struct RootView: View {
     private func openProject(_ url: URL) async {
         selectedTab = .prepare
         await environment.openProject(url)
+        environment.plugins.notify("ProjectOpened", name: url.lastPathComponent)
         if let volume = environment.presets.printVolume {
             await environment.document.syncBed(volume)
         }

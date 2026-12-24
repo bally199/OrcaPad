@@ -278,6 +278,10 @@ final class PrintHostService {
         }
     }
 
+    /// Desktop UploadStarted / UploadFinished, for plugins: event, file name
+    /// and what went wrong.
+    @ObservationIgnored var onUploadEvent: ((String, String, String?) -> Void)?
+
     /// Uploads `gcode` to `printer`. `startPrint` mirrors the desktop
     /// checkbox (select-and-print / Moonraker print flag). One at a time:
     /// a second call while any upload (direct or queued) runs is refused.
@@ -393,6 +397,22 @@ final class PrintHostService {
     /// execute exactly this. Reports go through StatusCenter for both
     /// callers; the queue maps the returned outcome onto its item phase.
     private func performUpload(
+        _ gcode: URL,
+        to printer: EnginePresets.PhysicalPrinterRecord,
+        startPrint: Bool
+    ) async -> UploadOutcome {
+        onUploadEvent?("UploadStarted", gcode.lastPathComponent, nil)
+        let outcome = await transfer(gcode, to: printer, startPrint: startPrint)
+        switch outcome {
+        case .success: onUploadEvent?("UploadFinished", gcode.lastPathComponent, nil)
+        case .cancelled: onUploadEvent?("UploadFinished", gcode.lastPathComponent, "cancelled")
+        case .failure(let failure):
+            onUploadEvent?("UploadFinished", gcode.lastPathComponent, failure.localizedDescription)
+        }
+        return outcome
+    }
+
+    private func transfer(
         _ gcode: URL,
         to printer: EnginePresets.PhysicalPrinterRecord,
         startPrint: Bool
