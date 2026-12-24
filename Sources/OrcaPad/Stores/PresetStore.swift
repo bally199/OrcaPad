@@ -42,7 +42,7 @@ private struct PresetLoadPayload: Sendable {
          printVolume: PrintVolume, bedType: BedTypeState,
          editedConfigs: [PresetKind: [String: String]],
          systemConfigs: [PresetKind: [String: String]],
-         filamentSlots: [EnginePresets.FilamentSlot] = [],
+         filamentSlots: [EnginePresets.FilamentSlot],
          warning: AppFailure?, notice: String? = nil) {
         self.engine = engine
         self.machines = machines
@@ -296,6 +296,7 @@ final class PresetStore {
                 bedType: bedType,
                 editedConfigs: edited,
                 systemConfigs: system,
+                filamentSlots: try engine.filamentSlots().get(),
                 warning: warning,
                 notice: notice
             )
@@ -307,6 +308,7 @@ final class PresetStore {
             machines = payload.machines
             filaments = payload.filaments
             processes = payload.processes
+            filamentSlots = payload.filamentSlots
             selection = payload.selection
             printVolume = payload.printVolume
             bedType = payload.bedType
@@ -633,7 +635,8 @@ final class PresetStore {
                 try engine.printVolume().get(),
                 edited,
                 system,
-                bedType
+                bedType,
+                try engine.filamentSlots().get()
             )
         }
         isSelecting = false
@@ -644,9 +647,12 @@ final class PresetStore {
             let volume,
             let edited,
             let system,
-            let bed
+            let bed,
+            let slots
         )):
             selection = selected
+            // A printer change may swap the filament of every slot.
+            filamentSlots = slots
             processes = refreshedProcesses
             printVolume = volume
             bedType = bed.0

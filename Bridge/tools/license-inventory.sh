@@ -57,6 +57,9 @@ classify() {
         "$ROOT/Bridge/cache/Orca-deps-libnoise"/*) echo "libnoise|LGPL-2.1-or-later|code" ;;
         "$ROOT/Bridge/cache/boost-filesystem-1.90"/*) echo "Boost|BSL-1.0|code" ;;
         "$ROOT/Bridge/cache/boost-thread-1.90"/*)    echo "Boost|BSL-1.0|code" ;;
+        "$ROOT/Bridge/cache/boost-iostreams-1.90"/*) echo "Boost|BSL-1.0|code" ;;
+        "$ROOT/Bridge/cache/draco"/*)    echo "Draco 1.5.7|Apache-2.0|code" ;;
+        "$DEPS/mcut"/*)          echo "MCUT|GPL-3.0 (open source option)|code" ;;
         "$ROOT/Bridge/cache/nlopt"/*)    echo "NLopt 2.5.0|LGPL-2.1-or-later|code" ;;
         "$ROOT/Bridge/cache/nlopt-gen"/*) echo "NLopt 2.5.0|LGPL-2.1-or-later|code" ;;
         "$ROOT/Bridge/engine-cxx"/*)     echo "OrcaPad Bridge|AGPL-3.0-only|code" ;;
@@ -82,11 +85,26 @@ HEADER_ONLY=(
 )
 
 # ---------------------------------------------------------------------------
+# Libraries that are not compiled by engine_sources() but end up in the app:
+# archives built by fetch-occt.sh, and the Python runtime install-python.sh
+# puts into the bundle.
+# ---------------------------------------------------------------------------
+PREBUILT=(
+    "OpenCASCADE 8.0.1|LGPL-2.1 with Open CASCADE exception 1.0|library|Bridge/tools/fetch-occt.sh (OrcaSlicer's pinned source and patch, built from source)"
+    "CPython 3.13|PSF-2.0|library|Distribution/install-python.sh (BeeWare Python-Apple-support, pinned by checksum)"
+    "OpenSSL 3 (with CPython)|Apache-2.0|library|Distribution/install-python.sh"
+    "libffi (with CPython)|MIT|library|Distribution/install-python.sh"
+    "mpdecimal (with CPython)|BSD-2-Clause|library|Distribution/install-python.sh"
+    "bzip2 (with CPython)|bzip2-1.0.6 (BSD-style)|library|Distribution/install-python.sh"
+    "XZ Utils liblzma (with CPython)|0BSD|library|Distribution/install-python.sh"
+)
+
+# ---------------------------------------------------------------------------
 # Evidence table for compiled components (name|license|role|evidence).
 # ---------------------------------------------------------------------------
 EVIDENCE=(
     "OrcaSlicer engine|AGPL-3.0|code|upstream/orcaslicer/LICENSE.txt"
-    "OrcaPad Bridge|AGPL-3.0-only|code|LICENSE (repo root; Bridge adapters and platform shims are OrcaPad-authored — no upstream OpenSSL/OCCT code is distributed)"
+    "OrcaPad Bridge|AGPL-3.0-only|code|LICENSE (repo root; Bridge adapters and platform shims are OrcaPad-authored)"
     "ADMesh|GPL-2.0-or-later|code|upstream/orcaslicer/deps_src/admesh/stl.h (license headers)"
     "Qhull|Qhull (permissive)|code|upstream/orcaslicer/deps_src/qhull/COPYING.txt"
     "glu-libtess|SGI-FreeB-2.0|code|upstream/orcaslicer/deps_src/glu-libtess/src/dict.c (license headers)"
@@ -97,9 +115,11 @@ EVIDENCE=(
     "miniz|MIT|code|upstream/orcaslicer/deps_src/miniz/LICENSE"
     "QOI|MIT|code|upstream/orcaslicer/deps_src/qoi/qoi.h (license header)"
     "libnoise|LGPL-2.1-or-later|code|Bridge/cache/Orca-deps-libnoise/src/noise.h (license headers; fetched from SoftFever/Orca-deps)"
-    "Boost|BSL-1.0|code|Bridge/cache/boost-{filesystem,thread}-1.90 (boostorg tags boost-1.90.0, license headers)"
+    "Boost|BSL-1.0|code|Bridge/cache/boost-{filesystem,thread,iostreams}-1.90 (boostorg tags boost-1.90.0, license headers)"
     "NLopt 2.5.0|LGPL-2.1-or-later|code|Bridge/cache/nlopt/COPYING (conjunction of permissive terms; LGPL-2.1+ is the most restrictive)"
     "libnest2d|LGPL-3.0|code|upstream/orcaslicer/deps_src/libnest2d/LICENSE.txt"
+    "Draco 1.5.7|Apache-2.0|code|Bridge/cache/draco/LICENSE"
+    "MCUT|GPL-3.0 (open source option)|code|upstream/orcaslicer/deps_src/mcut/LICENSE.txt"
 )
 
 # ---------------------------------------------------------------------------
@@ -109,6 +129,10 @@ EVIDENCE=(
 LICDIR_TEXTS=(
     "AGPL-3.0.txt|LICENSE"
     "GPL-2.0.txt|/usr/share/common-licenses/GPL-2"
+    "GPL-3.0.txt|/usr/share/common-licenses/GPL-3"
+    "OCCT-LGPL-exception.txt|Bridge/tools/licenses/OCCT_LGPL_EXCEPTION.txt"
+    "Python-3.13.txt|Bridge/tools/licenses/Python-3.13.txt"
+    "Python-libraries.txt|Bridge/tools/licenses/Python-libraries.txt"
     "LGPL-2.1.txt|/usr/share/common-licenses/LGPL-2.1"
     "LGPL-3.0.txt|upstream/orcaslicer/deps_src/libnest2d/LICENSE.txt"
     "MPL-2.0.txt|/usr/share/common-licenses/MPL-2.0"
@@ -211,8 +235,8 @@ done < <(engine_sources)
 [ "$UNMAPPED" = 0 ] || exit 1
 [ "${#COUNT[@]}" -gt 0 ] || { echo "FATAL: empty closure" >&2; exit 1; }
 
-# Header-only components (0 compiled TUs of their own).
-for entry in "${HEADER_ONLY[@]}"; do
+# Header-only components and libraries (0 compiled TUs of their own).
+for entry in "${HEADER_ONLY[@]}" "${PREBUILT[@]}"; do
     IFS='|' read -r name _lic _r _ev <<<"$entry"
     COUNT[$name]=0
 done
@@ -234,7 +258,7 @@ done
         IFS='|' read -r name lic role ev <<<"$row"
         printf '| %s | %s | %s | %s | %s |\n' "$name" "$lic" "$role" "${COUNT[$name]:-0}" "$ev"
     done
-    for entry in "${HEADER_ONLY[@]}"; do
+    for entry in "${HEADER_ONLY[@]}" "${PREBUILT[@]}"; do
         IFS='|' read -r name lic role ev <<<"$entry"
         printf '| %s | %s | %s | — | %s |\n' "$name" "$lic" "$role" "$ev"
     done
@@ -261,7 +285,14 @@ done
     echo "  thread scheduler, as upstream OrcaSlicer links it; its license text"
     echo "  is bundled (Apache-2.0.txt)."
     echo "- **OrcaPad Bridge**: adapter and shim sources are OrcaPad-authored"
-    echo "  (AGPL); no upstream OpenSSL or OCCT code is distributed."
+    echo "  (AGPL)."
+    echo "- **OpenCASCADE (LGPL-2.1 with exception)**: this software uses Open"
+    echo "  CASCADE Technology to read STEP files. It is linked statically and"
+    echo "  can be rebuilt and relinked from source with fetch-occt.sh."
+    echo "- **MCUT**: used under its GNU GPL option, never the commercial one."
+    echo "- **CPython and its libraries**: only run plugins and the Bambu Lab"
+    echo "  connection. The library folder in the app keeps their notices;"
+    echo "  Python-3.13.txt and Python-libraries.txt carry the licences."
     echo "- **Host headers** (boost 1.90, Eigen 3, CGAL 6, GMP, MPFR): the"
     echo "  engine compiles against system headers symlinked into the build;"
     echo "  their sources are vendored into the release source archive under"

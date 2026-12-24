@@ -7,7 +7,7 @@
 # sideload.yml's work).
 #
 # The commit message chooses what happens after the build:
-#   [ipad] or [iphone]   run the UI tests on that simulator
+#   [ipad] [iphone]      run the UI tests on these simulators (in this order)
 #   [test:testPages]     only these test methods (may repeat)
 # Without one of them the job stops once everything compiles.
 name: Quick build
@@ -73,7 +73,7 @@ jobs:
           fi
           rm -rf "$OUT_DIR"
           export XCODEGEN="$tool/xcodegen/bin/xcodegen" DERIVED="$HOME/.orcapad-ci/derived" ONLY=build
-          case "$MESSAGE" in *'[ipad]'*) ONLY=ipad ;; *'[iphone]'*) ONLY=iphone ;; esac
+          case "$MESSAGE" in *'[ipad]'*'[iphone]'*) ONLY= ;; *'[ipad]'*) ONLY=ipad ;; *'[iphone]'*) ONLY=iphone ;; esac
           TESTS="$(printf '%s' "$MESSAGE" | grep -oE '\[test:[A-Za-z]+\]' | sed -E 's/\[test:(.*)\]/\1/' | tr '\n' ' ' || true)"
           export TESTS
           ./Distribution/sim-screenshots.sh

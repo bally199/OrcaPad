@@ -569,7 +569,12 @@ struct PrepareTabView: View {
                 ForEach(Array(presets.filamentSlots.enumerated()), id: \.offset) { index, slot in
                     HStack(spacing: 6) {
                         filamentSlotBadge(index: index, colour: slot.colour)
-                        filamentSlotCombo(index: index, slot: slot)
+                        // The first slot is the filament the settings edit.
+                        if index == 0, slot.presetName == presets.selection.filament {
+                            presetCombo(.filament)
+                        } else {
+                            filamentSlotCombo(index: index, slot: slot)
+                        }
                         if index == 0 { filamentEditButton }
                     }
                 }
@@ -623,7 +628,11 @@ struct PrepareTabView: View {
                 selected: slot.presetName
             ) { name in
                 comboSlot = nil
-                Task { await presets.selectFilamentPreset(slot: index, name: name) }
+                if index == 0 {
+                    selectAfterChooserCloses(.filament, name)
+                } else {
+                    Task { await presets.selectFilamentPreset(slot: index, name: name) }
+                }
             }
         }
     }

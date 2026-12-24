@@ -259,6 +259,11 @@ final class WorkflowTests: XCTestCase {
         XCTAssertTrue(send.waitForExistence(timeout: 30))
         settle(3)
         shot("bambu-send")
+        // The plate's filament and the tray it is printed from.
+        XCTAssertTrue(
+            app.descendants(matching: .any).matching(
+                NSPredicate(format: "label CONTAINS '1 · '")).firstMatch.exists,
+            "no filament to choose a tray for")
         waitUntilEnabled(send, 30)
         send.tap()
         XCTAssertTrue(
