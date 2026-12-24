@@ -141,6 +141,11 @@ compile_one() { # compile_one <src> <obj> <compiler+flags...>
         exit 1
     fi
     SEEN_OBJS[$o]=1
+    # A file's own flags (engine-sources.sh) are not part of the flags stamp.
+    if [ "$(cat "$o.cmd" 2>/dev/null)" != "$*" ]; then
+        [ ! -f "$o.cmd" ] || rm -f "$o"
+        printf '%s' "$*" > "$o.cmd"
+    fi
     if needs_build "$src" "$o"; then
         {
             printf '%q ' "$@" -MD -MF "$o.d" -c "$src" -o "$o"
