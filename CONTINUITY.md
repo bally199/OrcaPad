@@ -2,6 +2,32 @@
 
 ## PLAN
 
+- [2026-12-24 FORK, branch dev/orca-2.5.3, ABI v45] The user asked for
+  Python plugins (for the FlashForge Device Tab and a LAN-only Creator 5 Pro)
+  and for "the rest of the list". All of it is in; what each part leaves out
+  is in the parity manifest. Where things are:
+  * Plugins: CPython 3.13 (Distribution/install-python.sh) loaded with dlopen,
+    host in Resources/Plugins/orcapad_host.py, Stores/PluginStore. A C audit
+    hook guards files, processes and the network per plugin. The printer
+    settings desktop keeps in the printer preset (host, web page, key) live
+    with a Device-page printer here: PluginStore.deviceRecord maps them.
+  * The Device page follows the printer preset (PrinterStore.follow), as on
+    desktop: a plate goes to the machine it was sliced for.
+  * Calibration: Bridge/engine-cxx/orca_calibration.cpp is desktop's
+    calib_dlg.cpp/Plater.cpp code without its windows; models in
+    Resources/calib. Calibration changes the current presets, unsaved.
+  * STEP: OrcaSlicer's pinned OpenCASCADE built by Bridge/tools/fetch-occt.sh
+    (cache ~/.cache/orcapad-occt on the Mac); host tests link Ubuntu's 7.6.
+  * Bambu Lab in LAN mode: Resources/Plugins/bambu_lan.py (MQTT, FTPS).
+    LAN Only + Developer Mode; no cloud, no imitation of Bambu's software.
+  * Orca Cloud upload: started by the user per preset. The request carries
+    the version the change is based on; a preset changed on both sides is
+    asked about. NOT yet run against the live service.
+  * NOT verified on hardware: the FlashForge plugin against a real Creator 5
+    Pro, and Bambu LAN against a real printer (both only simulated).
+  * wip/** branches build on the Mac with quick.yml; tags in the commit
+    message choose the simulators and tests.
+
 - [2026-12-14 FORK bally199/OrcaPad, branch dev/orca-2.5.3] This fork
   builds unsigned sideload IPAs in GitHub Actions (.github/workflows/
   sideload.yml: engine slices compiled on macOS runners, no committed

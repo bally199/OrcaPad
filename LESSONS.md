@@ -442,3 +442,22 @@ in ~/xtool-cheatsheet.md — link, don't duplicate.)
   finish; XCUITest reports "App animations complete notification not
   received" and waits a minute per step. A slow UI test is a finding.
 - A misspelt SF Symbol draws nothing. `testIconsExist` looks them all up.
+- `[ipad] [iphone]` in a quick build ran only the iPad until 2026-12-24.
+  Count the devices in the results before saying that both passed.
+- A message in a `Form` row can be off screen, and a UI test may then find the
+  same words in a global banner. Pin refusals with `safeAreaInset`.
+- State read only after a change is missing until the first change: the
+  filament slots were empty after launch, so "+" added nothing the first time
+  and the print dialog had no filament to map.
+- A simulated printer keeps its state between test devices. Start a new one
+  for each.
+- `CalibPressureAdvancePattern` keeps a reference to the parameters it is
+  given: build it from an object that outlives the slice.
+- boost::chrono has no compiled library here: STEP.cpp needs
+  `BOOST_CHRONO_HEADER_ONLY`. Both builds compare each file's own flags
+  (`.o.cmd`), but only for objects compiled since that was added.
+- Bambu's FTPS server wants the data connection to resume the control
+  connection's TLS session, and an upload must half-close and drain, or
+  the last block is lost.
+- A STEP file's "split compound" makes parts of one object, not objects,
+  whatever desktop's label says.

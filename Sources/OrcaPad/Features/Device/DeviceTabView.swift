@@ -376,6 +376,8 @@ private struct PrinterSidebar: View {
             }
         }
         .listStyle(.sidebar)
+        .scrollContentBackground(.hidden)
+        .background(DesktopTheme.panelBackground)
         .frame(width: 264)
         .safeAreaInset(edge: .bottom) {
             if printers.isEmpty {
@@ -424,7 +426,7 @@ private struct PrinterChipBar: View {
             .padding(.horizontal)
             .padding(.vertical, 6)
         }
-        .background(.ultraThinMaterial)
+        .background(DesktopTheme.panelBackground)
     }
 }
 

@@ -556,7 +556,7 @@ struct PreviewTabView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .background(DesktopTheme.overlayBackground, in: RoundedRectangle(cornerRadius: 14))
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
     }
@@ -751,7 +751,7 @@ struct PreviewTabView: View {
         }
 
         .padding(10)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
+        .background(DesktopTheme.overlayBackground, in: RoundedRectangle(cornerRadius: 10))
         .frame(maxWidth: 240, alignment: .leading)
     }
 
@@ -857,7 +857,7 @@ private struct PreviewDock: View {
         }
         .padding(.vertical, 10)
         .padding(.horizontal, 6)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18))
+        .background(DesktopTheme.overlayBackground, in: RoundedRectangle(cornerRadius: 18))
     }
 
     private func shortName(_ mode: ToolpathColorMode) -> String {

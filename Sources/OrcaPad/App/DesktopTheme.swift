@@ -62,6 +62,9 @@ enum DesktopTheme {
     static let topBarBackground = color(light: (38, 46, 48), dark: (43, 43, 47))
     static let barBackground = color(light: (255, 255, 255), dark: (43, 43, 47))
     static let panelBackground = color(light: (255, 255, 255), dark: (43, 43, 47))
+    /// Panels floating over the 3D canvas. Not a blurred material: the plate's
+    /// edge shows through that as a smear, most of all in the light theme.
+    static let overlayBackground = panelBackground.opacity(0.92)
     static let cardBackground = color(light: (238, 238, 238), dark: (56, 56, 61))
     static let canvasBackground = color(light: (240, 240, 240), dark: (38, 38, 42))
     /// Edit fields, with a thin frame; darker than a dark panel.

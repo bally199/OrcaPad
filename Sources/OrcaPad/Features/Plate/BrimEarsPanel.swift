@@ -97,7 +97,7 @@ struct BrimEarsPanel: View {
             .foregroundStyle(.secondary)
         }
         .padding(10)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .background(DesktopTheme.overlayBackground, in: RoundedRectangle(cornerRadius: 14))
         .padding(.horizontal, 12)
         .disabled(isBusy)
     }

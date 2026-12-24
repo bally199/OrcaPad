@@ -27,6 +27,8 @@ scope changes; LESSONS.md on every corrected mistake.
   Second scoped exception [fork USER 2026-12-14]: the Orca Cloud sign-in
   sheet shows the service's OWN login page (desktop WebUserLoginDialog
   parity), nothing else.
+  Third scoped exception [fork USER 2026-12-24]: pages and windows that an
+  installed plugin serves or opens. Plugins never touch the C ABI.
 - Skip the exotic tools (seam/support painting, MMU segmentation, CAD editing)
   until the core loop is complete and shipped. [USER 2026-10-26: painting is
   UNLOCKED for 0.11 once 0.10 (core loop complete) ships; CAD editing stays
@@ -39,7 +41,7 @@ scope changes; LESSONS.md on every corrected mistake.
 upstream/orcaslicer/        Untouched engine, git submodule pinned to v2.5.4
 Bridge/engine-cxx/          C ABI boundary: orca_bridge.{h,cpp} + adapter TUs
 Bridge/shim/                iOS/Darwin dependency adapters (boost::log, tbb,
-                            occt stub, openssl/md5→CommonCrypto, png)
+                            openssl/md5→CommonCrypto, png)
 Bridge/shim-host/           host-only header overrides (md5) — highest -I
                             priority in host test builds only
 Bridge/cache/               build-only fetched deps (cereal, boost-filesystem

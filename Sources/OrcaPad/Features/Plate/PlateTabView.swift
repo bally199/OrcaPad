@@ -1473,7 +1473,7 @@ struct PlateTabView: View {
             .accessibilityLabel("Reset explode")
         }
         .padding(10)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .background(DesktopTheme.overlayBackground, in: RoundedRectangle(cornerRadius: 14))
     }
 
     /// Desktop arrow keys: move the selection on the bed plane, 10 mm
@@ -2856,7 +2856,7 @@ private struct CutPlacementBar: View {
             .buttonStyle(.bordered)
         }
         .padding(10)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .background(DesktopTheme.overlayBackground, in: RoundedRectangle(cornerRadius: 14))
     }
 }
 
@@ -2921,7 +2921,7 @@ private struct PaintPanel: View {
             }
         }
         .padding(10)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .background(DesktopTheme.overlayBackground, in: RoundedRectangle(cornerRadius: 14))
         .padding(.horizontal, 12)
     }
 
@@ -3236,7 +3236,7 @@ private struct PlateBar: View {
                 .accessibilityLabel("Add plate")
             }
             .padding(6)
-            .background(.ultraThinMaterial, in: Capsule())
+            .background(DesktopTheme.overlayBackground, in: Capsule())
         }
         .withoutScrollEdgeEffect()
         .frame(height: 44)
@@ -3464,7 +3464,7 @@ private struct ManipulationPanel: View {
             }
         }
         .padding(12)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .background(DesktopTheme.overlayBackground, in: RoundedRectangle(cornerRadius: 16))
         .disabled(isBusy)
     }
 
@@ -3993,7 +3993,7 @@ private struct ToolsPanel<Content: View>: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18))
+        .background(DesktopTheme.overlayBackground, in: RoundedRectangle(cornerRadius: 18))
     }
 
     /// Collapsed-state context: live values + focus chips + touch hint.

@@ -128,12 +128,12 @@ EVIDENCE=(
 # ---------------------------------------------------------------------------
 LICDIR_TEXTS=(
     "AGPL-3.0.txt|LICENSE"
-    "GPL-2.0.txt|/usr/share/common-licenses/GPL-2"
-    "GPL-3.0.txt|/usr/share/common-licenses/GPL-3"
+    "GPL-2.0.txt|Bridge/tools/licenses/GPL-2.0.txt"
+    "GPL-3.0.txt|Bridge/tools/licenses/GPL-3.0.txt"
     "OCCT-LGPL-exception.txt|Bridge/tools/licenses/OCCT_LGPL_EXCEPTION.txt"
     "Python-3.13.txt|Bridge/tools/licenses/Python-3.13.txt"
     "Python-libraries.txt|Bridge/tools/licenses/Python-libraries.txt"
-    "LGPL-2.1.txt|/usr/share/common-licenses/LGPL-2.1"
+    "LGPL-2.1.txt|Bridge/tools/licenses/LGPL-2.1.txt"
     "LGPL-3.0.txt|upstream/orcaslicer/deps_src/libnest2d/LICENSE.txt"
     "MPL-2.0.txt|/usr/share/common-licenses/MPL-2.0"
     "BSD-3-Clause.txt|/usr/share/common-licenses/BSD"

@@ -80,7 +80,7 @@ struct LayerRangeSlider: View {
                 .font(.caption2.monospaced())
                 .padding(.horizontal, 6)
                 .padding(.vertical, 3)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6))
+                .background(DesktopTheme.overlayBackground, in: RoundedRectangle(cornerRadius: 6))
                 .fixedSize()
                 .offset(x: -thumbSize - 28)
         }
