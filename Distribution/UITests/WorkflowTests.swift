@@ -179,6 +179,14 @@ final class WorkflowTests: XCTestCase {
     }
 
     private func setUpPrinter(in page: XCUIElement) throws {
+        // The plugin's own wizard: tab placement first, then the printer.
+        let next = page.buttons["Next"]
+        XCTAssertTrue(next.waitForExistence(timeout: 10), "no setup wizard")
+        next.tap()
+        let manual = page.buttons["Enter IP manually"]
+        XCTAssertTrue(manual.waitForExistence(timeout: 20), "no way to type the address")
+        manual.tap()
+        settle(1)
         for (label, text) in [("address", "127.0.0.1"), ("CheckCode", "code"), ("erial number", "SN-C5P")] {
             let match = NSPredicate(format: "label CONTAINS[c] %@ OR placeholderValue CONTAINS[c] %@", label, label)
             var field = page.textFields.matching(match).firstMatch
