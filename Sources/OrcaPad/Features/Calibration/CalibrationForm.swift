@@ -2,6 +2,7 @@
 // Copyright (c) 2026 OrcaPad contributors
 
 import Foundation
+import OrcaBridge
 
 /// The values of a calibration dialog. The defaults and the reasoning about
 /// speeds are desktop's (calib_dlg.cpp); whether numbers make sense is

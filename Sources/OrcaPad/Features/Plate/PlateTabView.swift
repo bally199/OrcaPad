@@ -67,6 +67,8 @@ struct PlateTabView: View {
     @State private var showGridlines = true
     @State private var viewerMSAA = true
     @State private var showFPS = false
+    @State private var booleanTarget: BooleanTarget?
+    @State private var repairMessage: String?
     @State private var simplifyPresented = false
     @State private var subdivideConfirmation = false
     /// Assembly mode (desktop AssembleView toggle, ABI v42): explode
@@ -610,6 +612,20 @@ struct PlateTabView: View {
                     }
                 }
             )
+        }
+        .sheet(item: $booleanTarget) { target in
+            if let object = document.scene?.object(id: target.objectID) {
+                MeshBooleanSheet(object: object)
+            }
+        }
+        .alert(
+            "Fix Model",
+            isPresented: Binding(get: { repairMessage != nil }, set: { if !$0 { repairMessage = nil } }),
+            presenting: repairMessage
+        ) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { text in
+            Text(text)
         }
         .sheet(isPresented: $simplifyPresented) {
             SimplifySheet(
@@ -1252,6 +1268,16 @@ struct PlateTabView: View {
             CanvasMenuItem(title: "Cut with a plane\u{2026}", symbol: "square.bottomthird.inset.filled") {
                 cutPresented = true
             },
+            CanvasMenuItem(
+                title: "Mesh Boolean\u{2026}", symbol: "square.on.square.intersection.dashed",
+                isDisabled: object.volumes.count < 2
+            ) {
+                booleanTarget = BooleanTarget(objectID: object.id)
+            },
+            CanvasMenuItem(title: "Fix Model", symbol: "bandage") {
+                let selected = document.selectedGroup.map(\.objectID)
+                repair(selected.contains(object.id) ? selected : [object.id])
+            },
         ])
 
         var arrangeSection: [CanvasMenuItem] = [
@@ -1308,6 +1334,18 @@ struct PlateTabView: View {
                         }
                     }))
         }
+        arrangeSection.append(
+            CanvasMenuItem(
+                title: "Align/Distribute", symbol: "align.horizontal.center",
+                isDisabled: document.alignableCount < 2,
+                children: ObjectAlignment.allCases.map { alignment in
+                    CanvasMenuItem(
+                        title: alignment.label, symbol: alignment.symbol,
+                        isDisabled: document.alignableCount < alignment.minimumCount
+                    ) {
+                        Task { await document.align(alignment) }
+                    }
+                }))
         arrangeSection.append(
             CanvasMenuItem(title: "Drop to bed", symbol: "arrow.down.to.line") {
                 Task { await document.dropObjectToBed(objectID: object.id) }
@@ -1384,6 +1422,12 @@ struct PlateTabView: View {
                 },
             ],
         ]
+    }
+
+    private func repair(_ objectIDs: [ObjectID]) {
+        var distinct: [ObjectID] = []
+        for id in objectIDs where !distinct.contains(id) { distinct.append(id) }
+        Task { repairMessage = await document.repair(objectIDs: distinct) }
     }
 
     private func duplicateSelection() {
@@ -2156,6 +2200,18 @@ extension PlateTabView {
                 Label("Subdivide", systemImage: "plus.rectangle.on.rectangle")
             }
             .disabled(document.selection == nil || document.isBusy)
+            Button {
+                presentOnPlate { booleanTarget = BooleanTarget(objectID: object.id) }
+            } label: {
+                Label("Mesh Boolean…", systemImage: "square.on.square.intersection.dashed")
+            }
+            .disabled(object.volumes.count < 2 || document.isBusy)
+            Button {
+                presentOnPlate { repair([object.id]) }
+            } label: {
+                Label("Fix Model", systemImage: "bandage")
+            }
+            .disabled(document.isBusy)
             // Desktop GUI_Factories "Hide"/"Show": view-only visibility
             // (hidden objects still slice — not the printable toggle).
             Divider()

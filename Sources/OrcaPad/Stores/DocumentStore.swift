@@ -1113,6 +1113,88 @@ final class DocumentStore {
         }
     }
 
+    /// What Align/Distribute would work on: the selected instances, or the
+    /// parts of a single one.
+    var alignableCount: Int {
+        let group = selectedGroup
+        guard group.count == 1, let only = group.first else { return group.count }
+        return scene?.object(id: only.objectID)?.modelParts.count ?? 0
+    }
+
+    func align(_ alignment: ObjectAlignment) async {
+        let group = selectedGroup.map {
+            EnginePlater.GroupInstance(objectID: $0.objectID, instanceID: $0.instanceID)
+        }
+        guard !group.isEmpty else { return }
+        _ = await applyMutation(.align(group, alignment), operation: alignment.label)
+    }
+
+    /// Mesh Boolean gizmo; false when the parts could not be combined.
+    func booleanVolumes(
+        objectID: ObjectID, source: VolumeID, tool: VolumeID,
+        operation: MeshBooleanOperation, deleteTool: Bool
+    ) async -> Bool {
+        await applyMutation(
+            .booleanVolumes(
+                objectID: objectID, source: source, tool: tool,
+                operation: operation, deleteTool: deleteTool),
+            operation: "mesh boolean"
+        ) != nil
+    }
+
+    /// Desktop "Fix Model"; the message says what was done.
+    func repair(objectIDs: [ObjectID]) async -> String? {
+        guard let plater, !isBusy, !objectIDs.isEmpty else {
+            status.report(.document, "fix model blocked: document is busy")
+            return nil
+        }
+        isMutating = true
+        let result = await BackgroundWork.run(operation: "fix model") {
+            var reports: [EnginePlater.RepairReport] = []
+            var scene: SceneSnapshot?
+            var problems: [String] = []
+            for id in objectIDs {
+                do {
+                    let (report, after) = try plater.repair(objectID: id)
+                    reports.append(report)
+                    scene = after
+                } catch {
+                    problems.append(
+                        AppFailure.wrap(error, operation: "fix model").localizedDescription)
+                }
+            }
+            return (reports, scene, problems)
+        }
+        isMutating = false
+        switch result {
+        case .success(let (reports, scene, problems)):
+            if reports.contains(where: \.changed), let scene { install(scene) }
+            var messages = problems.map { "Repairing failed: \($0)" }
+            if !reports.isEmpty { messages.insert(Self.repairMessage(reports), at: 0) }
+            return messages.joined(separator: "\n")
+        case .failure(let failure):
+            return failure.localizedDescription
+        }
+    }
+
+    private static func repairMessage(_ reports: [EnginePlater.RepairReport]) -> String {
+        let changed = reports.filter(\.changed)
+        guard !changed.isEmpty else { return "The model is sound: there was nothing to repair." }
+        func line(_ key: KeyPath<EnginePlater.RepairReport, Int>, _ what: String) -> String? {
+            let sum = changed.reduce(0) { $0 + $1[keyPath: key] }
+            return sum > 0 ? "\(sum.formatted()) \(what)" : nil
+        }
+        let details = [
+            line(\.filledHoles, "hole(s) filled"),
+            line(\.weldedVertices, "vertices welded"),
+            line(\.removedTriangles, "triangles removed"),
+            line(\.reversedShells, "shell(s) turned outside in"),
+            line(\.removedShells, "shell(s) removed"),
+            line(\.selfIntersections, "self-intersections resolved"),
+        ].compactMap { $0 }
+        return "The model has been repaired" + (details.isEmpty ? "." : ": " + details.joined(separator: ", ") + ".")
+    }
+
     func scaleToFit(objectID: ObjectID, instanceID: InstanceID, presets: EnginePresets) async {
         guard let plater, !isBusy else {
             status.report(.document, "scale to fit blocked: document is busy")

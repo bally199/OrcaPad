@@ -72,6 +72,13 @@ public final class EnginePlater: @unchecked Sendable {
         /// Batch instance delete (ABI v26): one undo step for the whole
         /// group; an object left without instances is removed entirely.
         case deleteInstances([GroupInstance])
+        /// Desktop "Align/Distribute" (ABI v45): the instances with each
+        /// other, or the parts of a single one.
+        case align([GroupInstance], ObjectAlignment)
+        /// Desktop Mesh Boolean gizmo (ABI v45) on two parts.
+        case booleanVolumes(
+            objectID: ObjectID, source: VolumeID, tool: VolumeID,
+            operation: MeshBooleanOperation, deleteTool: Bool)
         /// Desktop "Paste Process Settings": replaces every override of the
         /// target with `overrides` in one undo step (ABI v26).
         case applySettings(objectID: ObjectID, volumeID: VolumeID?, overrides: [String: String])
@@ -1419,6 +1426,30 @@ public final class EnginePlater: @unchecked Sendable {
                     operation: "delete \(group.count) instance(s)"
                 )
 
+            case .align(let group, let alignment):
+                let objectIDs = group.map(\.objectID.rawValue)
+                let instanceIDs = group.map(\.instanceID.rawValue)
+                try BridgeResult.consume(
+                    objectIDs.withUnsafeBufferPointer { objects in
+                        instanceIDs.withUnsafeBufferPointer { instances in
+                            orca_plater_align(
+                                handle, objects.baseAddress, instances.baseAddress,
+                                Int32(group.count), alignment.rawValue, &mutationRevision
+                            )
+                        }
+                    },
+                    operation: alignment.label
+                )
+
+            case .booleanVolumes(let objectID, let source, let tool, let operation, let deleteTool):
+                var resultID: UInt64 = 0
+                try BridgeResult.consume(
+                    orca_plater_volume_boolean(
+                        handle, objectID.rawValue, source.rawValue, tool.rawValue,
+                        operation.rawValue, deleteTool ? 1 : 0, &resultID, &mutationRevision),
+                    operation: "mesh boolean"
+                )
+
             case .pasteObjects(let bedCenter):
                 // Generous fixed capacity: whole-object clipboard entries;
                 // a plate larger than this fails loudly (typed) instead of
@@ -1582,6 +1613,44 @@ public final class EnginePlater: @unchecked Sendable {
                 try BridgeResult.consume(result, operation: "slice document with presets")
                 return try SliceResult(decoding: report, operation: "slice document with presets")
             }
+        }
+    }
+
+    /// What "Fix Model" did.
+    public struct RepairReport: Decodable, Equatable, Sendable {
+        public let changed: Bool
+        public let volumes: Int
+        public let weldedVertices: Int
+        public let removedTriangles: Int
+        public let reversedShells: Int
+        public let filledHoles: Int
+        public let removedShells: Int
+        public let selfIntersections: Int
+
+        enum CodingKeys: String, CodingKey {
+            case changed, volumes
+            case weldedVertices = "welded_vertices"
+            case removedTriangles = "removed_triangles"
+            case reversedShells = "reversed_shells"
+            case filledHoles = "filled_holes"
+            case removedShells = "removed_shells"
+            case selfIntersections = "self_intersections"
+        }
+    }
+
+    /// Desktop "Fix Model" (ABI v45): one undo step when something changed.
+    public func repair(objectID: ObjectID) throws -> (report: RepairReport, scene: SceneSnapshot) {
+        let operation = "fix model"
+        return try lock.withLock {
+            var owned = orca_owned_string()
+            defer { orca_owned_string_dispose(&owned) }
+            var revision: UInt64 = 0
+            try BridgeResult.consume(
+                orca_plater_object_repair(handle, objectID.rawValue, &owned, &revision),
+                operation: operation)
+            let json = try consumeBridgeString(&owned, operation: operation).get()
+            let report = try JSONDecoder().decode(RepairReport.self, from: Data(json.utf8))
+            return (report, try snapshotLocked())
         }
     }
 

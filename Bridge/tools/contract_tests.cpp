@@ -5757,14 +5757,11 @@ static void test_align_boolean_repair(const std::string &dir) {
                                            ORCA_SHAPE_CUBE, 10.0, &tool, &revision));
     expect_ok(b0, "add a part");
     orca_volume_id source = 0;
-    double size[3] = {};
     {
         orca_scene_snapshot snapshot = take_snapshot(plater);
         const orca_scene_object *object = find_object(snapshot, objects[0]);
         CHECK(object && object->volume_count == 2);
         if (object) source = object->volumes[0].id;
-        for (int axis = 0; axis < 3 && object; ++axis)
-            size[axis] = object->bbox_max[axis] - object->bbox_min[axis];
         orca_scene_snapshot_dispose(&snapshot);
     }
     // one instance: its two parts are aligned with each other
@@ -5782,8 +5779,8 @@ static void test_align_boolean_repair(const std::string &dir) {
         // still where and as large as it was
         CHECK_NEAR(instance_min_z(*object, object->instances[0].matrix), 0.0, 1e-3);
         for (int axis = 0; axis < 2; ++axis)
-            CHECK_NEAR(object->bbox_max[axis] - object->bbox_min[axis], size[axis], 1e-3);
-        CHECK(object->position_count > 8);
+            CHECK_NEAR(object->bbox_max[axis] - object->bbox_min[axis], 20.0, 1e-3);
+        CHECK(object->index_count / 3 > 12); // it was cut
         orca_scene_snapshot_dispose(&snapshot);
     }
     GUARD(u2, orca_plater_undo(plater, &revision));
