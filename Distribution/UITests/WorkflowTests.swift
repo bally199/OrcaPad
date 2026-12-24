@@ -174,8 +174,7 @@ final class WorkflowTests: XCTestCase {
         dump(page, "plugin-monitor")
         XCTAssertTrue(printer.wasAsked, "the plugin never reached the printer")
         XCTAssertTrue(
-            page.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Benchy'")).firstMatch
-                .waitForExistence(timeout: 30), "no live status")
+            page.buttons["Benchy.gcode"].waitForExistence(timeout: 30), "no live status")
     }
 
     private func setUpPrinter(in page: XCUIElement) throws {

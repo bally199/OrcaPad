@@ -22,6 +22,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <regex>
+#include <set>
+#include <sstream>
 #include <string>
 #include <sys/stat.h>
 #include <thread>
@@ -276,7 +279,7 @@ static void test_md5_shim() {
 
 static void test_abi_version() {
     CHECK_EQ(orca_bridge_abi_version(), ORCA_BRIDGE_ABI_VERSION);
-    CHECK_EQ(ORCA_BRIDGE_ABI_VERSION, 44);
+    CHECK_EQ(ORCA_BRIDGE_ABI_VERSION, 45);
 }
 
 struct ProgressRecord {
@@ -5678,6 +5681,211 @@ static void test_gcode_toolpath(const std::string &dir) {
     orca_gcode_free(nullptr);
 }
 
+// Calibration tests (ABI v45): every test of desktop's menu goes on the plate
+// and its slice varies what it is meant to vary.
+static std::set<double> gcode_values(const std::string &text, const std::string &pattern) {
+    std::set<double> values;
+    const std::regex expression(pattern);
+    std::istringstream lines(text);
+    for (std::string line; std::getline(lines, line);) {
+        std::smatch match;
+        if (line.size() < 300 && std::regex_search(line, match, expression))
+            values.insert(atof(match[1].str().c_str()));
+    }
+    return values;
+}
+
+static std::string calibration_gcode(const std::string &dir, orca_presets *presets,
+                                     const char *machine, const char *label,
+                                     const std::string &params, bool second_way = false) {
+    GUARD(g0, orca_presets_select_machine(presets, machine));
+    expect_ok(g0, machine);
+    // the previous test's changes must not leak into this one
+    for (int32_t kind = 0; kind < 3; ++kind) {
+        GUARD(gd, orca_presets_reset_kind(presets, kind));
+        expect_ok(gd, "discard edits");
+    }
+    double min_x = 0, min_y = 0, max_x = 0, max_y = 0;
+    GUARD(gv, orca_presets_print_volume(presets, &min_x, &min_y, &max_x, &max_y));
+    expect_ok(gv, "print volume");
+    orca_plater *plater = nullptr;
+    GUARD(g1, orca_plater_new(&plater));
+    expect_ok(g1, "plater_new");
+    orca_scene_snapshot bed{};
+    GUARD(g2, orca_plater_set_bed(plater, min_x, min_y, max_x - min_x,
+                                  max_y - min_y, 256.0, &bed));
+    expect_ok(g2, "set bed");
+    orca_scene_snapshot_dispose(&bed);
+    orca_owned_string notes{};
+    orca_revision revision = 0;
+    GUARD(g3, orca_plater_run_calibration(plater, presets, params.c_str(), &notes, &revision));
+    expect_ok(g3, label);
+    CHECK(owned_json(notes).find("\"notes\"") != std::string::npos);
+    CHECK(revision > 0);
+    orca_scene_snapshot snapshot = take_snapshot(plater);
+    CHECK(snapshot.object_count > 0);
+    for (int32_t i = 0; i < snapshot.object_count; ++i) {
+        const orca_scene_object &object = snapshot.objects[i];
+        const double *m = object.instances[0].matrix;
+        double low[3] = {1e300, 1e300, 1e300}, high[3] = {-1e300, -1e300, -1e300};
+        for (int32_t k = 0; k < object.position_count; ++k) {
+            const float *q = object.positions + static_cast<size_t>(k) * 3;
+            for (int axis = 0; axis < 3; ++axis) {
+                const double value = m[axis] * q[0] + m[4 + axis] * q[1] + m[8 + axis] * q[2] + m[12 + axis];
+                low[axis] = std::min(low[axis], value);
+                high[axis] = std::max(high[axis], value);
+            }
+        }
+        CHECK_NEAR(low[2], 0.0, 0.02);
+        const bool on_bed = low[0] >= min_x - 0.5 && high[0] <= max_x + 0.5 &&
+                            low[1] >= min_y - 0.5 && high[1] <= max_y + 0.5;
+        if (!on_bed)
+            fprintf(stderr, "  %s on %s: x %.1f..%.1f y %.1f..%.1f z ..%.1f\n", label, machine,
+                    low[0], high[0], low[1], high[1], high[2]);
+        CHECK(on_bed);
+    }
+    orca_scene_snapshot_dispose(&snapshot);
+    if (second_way) { // the test survives undo and redo
+        GUARD(gu, orca_plater_undo(plater, &revision));
+        expect_ok(gu, "undo the calibration");
+        GUARD(gr, orca_plater_redo(plater, &revision));
+        expect_ok(gr, "redo the calibration");
+    }
+    const std::string path = dir + "/calibration.gcode";
+    orca_slice_report report{};
+    if (second_way) {
+        GUARD(g4, orca_plater_slice_all_to_gcode_with_presets(
+                      plater, presets, path.c_str(), nullptr, nullptr, nullptr, &report));
+        expect_ok(g4, label);
+    } else {
+        GUARD(g4, orca_plater_slice_to_gcode_with_presets(
+                      plater, presets, path.c_str(), nullptr, nullptr, nullptr, &report));
+        expect_ok(g4, label);
+    }
+    fprintf(stderr, "  %-18s %-36s %6.0f s, %lld bytes\n", label, machine,
+            report.time_estimate_s, static_cast<long long>(report.gcode_bytes));
+    CHECK(report.time_estimate_s > 60.0);
+    orca_slice_report_dispose(&report);
+    orca_plater_free(plater);
+    return read_text_file(path);
+}
+
+static void test_calibration(const std::string &dir, const std::string &data_dir) {
+    orca_presets *presets = nullptr;
+    GUARD(g0, orca_presets_new(data_dir.c_str(), &presets));
+    expect_ok(g0, "presets_new");
+    const char *creator = "Flashforge Creator 5 Pro 0.4 nozzle";
+    const char *sidewinder = "Artillery Sidewinder X1 0.4 nozzle";
+    const char *carbon = "Bambu Lab X1 Carbon 0.4 nozzle";
+    const std::string advance = "(?:PRESSURE_ADVANCE ADVANCE=|SET_PRESSURE_ADVANCE.*ADVANCE=|M900 K|M572 D0 S)([0-9.]+)";
+
+    for (const char *machine : {creator, sidewinder, carbon}) {
+        const std::string tower = calibration_gcode(dir, presets, machine, "pa_tower",
+            R"({"test":"pa_tower","start":0,"end":0.1,"step":0.002})", machine == creator);
+        CHECK(gcode_values(tower, advance).size() > 40);
+        const std::string line = calibration_gcode(dir, presets, machine, "pa_line",
+            R"({"test":"pa_line","start":0,"end":0.1,"step":0.002,"numbers":true})");
+        CHECK(gcode_values(line, advance).size() > 40);
+        const std::string pattern = calibration_gcode(dir, presets, machine, "pa_pattern",
+            R"({"test":"pa_pattern","start":0,"end":0.08,"step":0.005,"numbers":true})", machine == creator);
+        CHECK(gcode_values(pattern, advance).size() >= 16);
+        const std::string temperature = calibration_gcode(dir, presets, machine, "temperature",
+            R"({"test":"temperature","start":230,"end":190,"step":5,"resize":true})");
+        const std::set<double> heats = gcode_values(temperature, "M104 S([0-9.]+)");
+        for (int degrees = 190; degrees < 230; degrees += 5) CHECK(heats.count(degrees) == 1);
+        const std::string flow = calibration_gcode(dir, presets, machine, "flow yolo",
+            R"({"test":"flow","linear":true,"pass":1})");
+        CHECK(!flow.empty());
+        const std::string pass = calibration_gcode(dir, presets, machine, "flow pass 1",
+            R"({"test":"flow","linear":false,"pass":1,"monotonic":true})");
+        CHECK(!pass.empty());
+        const std::string volumetric = calibration_gcode(dir, presets, machine, "volumetric",
+            R"({"test":"volumetric_speed","start":5,"end":20,"step":0.5})");
+        CHECK(gcode_values(volumetric, "^G1 F([0-9.]+)").size() > 25);
+        const std::string vfa = calibration_gcode(dir, presets, machine, "vfa",
+            R"({"test":"vfa","start":40,"end":120,"step":10,"resize":true})");
+        const std::set<double> speeds = gcode_values(vfa, "^G1 F([0-9.]+)");
+        for (int speed = 50; speed <= 100; speed += 10) CHECK(speeds.count(speed * 60) == 1);
+        const std::string retraction = calibration_gcode(dir, presets, machine, "retraction",
+            R"({"test":"retraction","start":0,"end":2,"step":0.1})");
+        CHECK(!retraction.empty());
+        const std::string cornering = calibration_gcode(dir, presets, machine, "cornering",
+            R"({"test":"cornering","start":1,"end":15,"model":2})");
+        CHECK(gcode_values(cornering, "(?:SQUARE_CORNER_VELOCITY=|M205 X)([0-9.]+)").size() > 10);
+    }
+    for (const char *model : {"0", "1"}) {
+        const std::string frequency = calibration_gcode(dir, presets, creator, "shaping frequency",
+            std::string(R"({"test":"shaping_frequency","start":0.15,"frequency_x":[15,110],"frequency_y":[15,110],"shaper":"MZV","model":)") + model + "}");
+        CHECK(gcode_values(frequency, "SHAPER_FREQ_X=([0-9.]+)").size() > 10);
+        const std::string damping = calibration_gcode(dir, presets, creator, "shaping damping",
+            std::string(R"({"test":"shaping_damping","start":0,"end":0.4,"frequency_x":[30,30],"frequency_y":[30,30],"shaper":"MZV","model":)") + model + "}");
+        CHECK(gcode_values(damping, "DAMPING_RATIO_X=([0-9.]+)").size() > 10);
+    }
+    // the finer passes load too
+    calibration_gcode(dir, presets, creator, "flow yolo fine", R"({"test":"flow","linear":true,"pass":2})");
+    calibration_gcode(dir, presets, creator, "flow pass 2", R"({"test":"flow","linear":false,"pass":2})");
+    // several speeds and accelerations: one pattern each
+    calibration_gcode(dir, presets, creator, "pa_pattern batch",
+        R"({"test":"pa_pattern","start":0,"end":0.04,"step":0.005,"numbers":true,"speeds":[100,200],"accelerations":[2000,5000]})");
+
+    orca_owned_string info{};
+    GUARD(gi, orca_presets_calibration_info(presets, &info));
+    expect_ok(gi, "calibration info");
+    const std::string known = owned_json(info);
+    CHECK(known.find("\"flavor\":\"klipper\"") != std::string::npos);
+    CHECK(known.find("\"MZV\"") != std::string::npos);
+    CHECK(known.find("\"resized\"") != std::string::npos);
+
+    // refusals: desktop's own messages, and nothing changes
+    for (int32_t kind = 0; kind < 3; ++kind) {
+        GUARD(gd, orca_presets_reset_kind(presets, kind));
+        expect_ok(gd, "discard edits");
+    }
+    const std::string before = config_dump(presets, 2, 1);
+    orca_plater *plater = nullptr;
+    GUARD(g1, orca_plater_new(&plater));
+    expect_ok(g1, "plater_new");
+    orca_owned_string notes{};
+    orca_revision revision = 0;
+    for (const char *bad : {"nonsense", "{}", R"({"test":"nothing"})",
+                            R"({"test":"pa_tower","start":0.1,"end":0,"step":0.002})",
+                            R"({"test":"pa_tower","start":0,"end":1,"step":0})",
+                            R"({"test":"temperature","start":190,"end":230})",
+                            R"({"test":"flow","pass":3})",
+                            R"({"test":"cornering","start":0,"end":1000})",
+                            R"({"test":"pa_pattern","start":0,"end":0.08,"step":0.005,"speeds":[300],"accelerations":[100]})"}) {
+        GUARD(e, orca_plater_run_calibration(plater, presets, bad, &notes, &revision));
+        expect_code(e, ORCA_STATUS_INVALID_ARGUMENT, bad);
+        expect_owned_diagnostic(e, bad);
+    }
+    GUARD(e1, orca_plater_run_calibration(nullptr, presets, "{}", &notes, &revision));
+    expect_code(e1, ORCA_STATUS_INVALID_HANDLE, "null plater");
+    GUARD(e2, orca_plater_run_calibration(plater, nullptr, "{}", &notes, &revision));
+    expect_code(e2, ORCA_STATUS_INVALID_HANDLE, "null presets");
+    GUARD(e3, orca_presets_calibration_info(nullptr, &info));
+    expect_code(e3, ORCA_STATUS_INVALID_HANDLE, "info null presets");
+    // too many patterns for one plate: refused after the work began
+    std::string many = R"({"test":"pa_pattern","start":0,"end":0.08,"step":0.001,"numbers":true,"speeds":[)";
+    for (int i = 0; i < 40; ++i) many += (i ? "," : "") + std::to_string(50 + i);
+    GUARD(e4, orca_plater_run_calibration(plater, presets, (many + "]}").c_str(), &notes, &revision));
+    CHECK(!e4.ok());
+    CHECK(config_dump(presets, 2, 1) == before);
+    orca_scene_snapshot empty = take_snapshot(plater);
+    CHECK_EQ(empty.object_count, 0);
+    orca_scene_snapshot_dispose(&empty);
+    // a document with something on it is refused, and an ordinary slice
+    // after a test has none of it left
+    const std::string cube = write_cube_stl(dir, "calibration-cube.stl");
+    orca_object_id object_id = 0;
+    GUARD(g2, import_one(plater, cube.c_str(), 100.0, 100.0, &object_id, &revision));
+    expect_ok(g2, "add cube");
+    GUARD(e5, orca_plater_run_calibration(plater, presets,
+        R"({"test":"pa_tower","start":0,"end":0.1,"step":0.002})", &notes, &revision));
+    expect_code(e5, ORCA_STATUS_INVALID_MODEL, "document not empty");
+    orca_plater_free(plater);
+    orca_presets_free(presets);
+}
+
 int main() {
     const std::string dir = test_dir();
     // One data directory per PROCESS (the Bridge contract is initialize-once).
@@ -5694,6 +5902,12 @@ int main() {
         expect_ok(gr, "set resources dir");
     }
 
+    // One group on its own, for work on it.
+    if (const char *only = getenv("ORCAPAD_ONLY_TEST")) {
+        if (strcmp(only, "calibration") == 0) test_calibration(dir, data_dir);
+        fprintf(stderr, "%s: %d checks, %d failures\n", only, checks, failures);
+        return failures > 0 || checks == 0 ? 1 : 0;
+    }
     test_md5_shim();
     test_abi_version();
     test_document_lifecycle(dir);
@@ -5742,6 +5956,7 @@ int main() {
     test_physical_printers(data_dir);
     test_arrange_orient(dir, data_dir);
     test_gcode_toolpath(dir);
+    test_calibration(dir, data_dir);
 
     fprintf(stderr, "\n═══ contract tests: %d checks, %d failures ═══\n",
             checks, failures);

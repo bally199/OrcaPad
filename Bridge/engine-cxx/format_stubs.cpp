@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (c) 2026 OrcaPad contributors
 
-// OrcaPad adapter: loud stubs for model formats whose engines (draco, OCCT)
-// are not yet cross-built for iOS (3MF is the real Format/3mf.cpp +
+// OrcaPad adapter: loud stubs for model formats whose engine (OCCT)
+// is not yet cross-built for iOS (3MF is the real Format/3mf.cpp +
 // Format/bbs_3mf.cpp). Each throws the moment
 // it is called — no silent fallbacks. Replace as real deps land.
 // NOTE: everything is inside namespace Slic3r to match the headers' linkage.
@@ -51,10 +51,8 @@ Step::Step_Status Step::mesh(Model *, bool &, bool, double, double) {
 } // namespace Slic3r
 
 // --- more format/utility adapters (same walls as above) ---
-#include "libslic3r/Format/DRC.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Format/svg.hpp"
-#include "libslic3r/MeshBoolean.hpp"
 #include "libslic3r/Utils.hpp"
 #include <unistd.h>
 
@@ -62,30 +60,12 @@ namespace Slic3r {
 
 unsigned get_current_pid() { return (unsigned)getpid(); } // real: iOS has getpid
 
-bool load_drc(const char *, Model *, const char *) {
-    orcapad_unsupported("DRC import");
-}
 bool load_svg(const char *, Model *, std::string &) {
     orcapad_unsupported("SVG import");
 }
 std::string make_temp_stl_with_modelio(const std::string &) {
     orcapad_unsupported("ModelIO STEP conversion");
 }
-
-// --- MeshBoolean (CGAL/mcut wall) ---
-namespace MeshBoolean { namespace mcut {
-void make_boolean(const TriangleMesh &, const TriangleMesh &,
-                  std::vector<TriangleMesh> &, const std::string &) {
-    orcapad_unsupported("mesh boolean");
-}
-}} // namespace MeshBoolean::mcut
-// OrcaSlicer 2.5 texture displacement unwraps painted patches with CGAL LSCM
-// (MeshBoolean.cpp, same wall).
-namespace MeshBoolean { namespace cgal {
-std::optional<std::vector<Vec2f>> parameterize_lscm(const indexed_triangle_set &) {
-    orcapad_unsupported("texture UV unwrap (mesh boolean backend)");
-}
-}} // namespace MeshBoolean::cgal
 
 } // namespace Slic3r
 

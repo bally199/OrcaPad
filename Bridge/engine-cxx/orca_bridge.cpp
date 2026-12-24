@@ -2,6 +2,7 @@
 // Copyright (c) 2026 OrcaPad contributors
 
 #include "orca_bridge.h"
+#include "orca_calibration.hpp"
 
 #include "libslic3r/I18N.hpp"
 
@@ -1890,6 +1891,11 @@ struct orca_plater {
     /// orca_plater_set_bed; desktop resets plate size on machine change).
     double bed_origin_x = 0.0, bed_origin_y = 0.0;
     double bed_width = 200.0, bed_depth = 200.0, bed_height = 200.0;
+    /// The calibration test this document was started with (ABI v45).
+    /// Desktop keeps it on the Print until the next project; here it applies
+    /// while one of the test's objects is in the document.
+    std::optional<Slic3r::Calib_Params> calibration;
+    std::vector<orca_object_id> calibration_objects;
 };
 
 /// Desktop keeps a memory-bounded undo stack; OrcaPad bounds it by steps.
@@ -2349,6 +2355,190 @@ orca_result orca_plater_import_model(orca_plater *plater, const char *path,
         *out_object_count = static_cast<uint32_t>(added.size());
         return orcapad_ok();
     });
+}
+
+orca_result orca_presets_calibration_info(orca_presets *presets,
+                                          orca_owned_string *out_json) {
+    constexpr const char *operation = "orca_presets_calibration_info";
+    if (out_json) *out_json = orcapad_empty_string();
+    if (!presets)
+        return orcapad_fail(ORCA_STATUS_INVALID_HANDLE, operation,
+                            "presets handle is null");
+    if (!out_json)
+        return orcapad_fail(ORCA_STATUS_INVALID_ARGUMENT, operation,
+                            "output pointer is null");
+    return orcapad_guard(operation, [&]() -> orca_result {
+        const Slic3r::PresetBundle &bundle = *presets->bundle;
+        const char *flavor = "other";
+        switch (orcapad::gcode_flavor(bundle)) {
+        case Slic3r::gcfMarlinLegacy: flavor = "marlin"; break;
+        case Slic3r::gcfMarlinFirmware: flavor = "marlin2"; break;
+        case Slic3r::gcfKlipper: flavor = "klipper"; break;
+        case Slic3r::gcfRepRapFirmware: flavor = "reprap"; break;
+        default: break;
+        }
+        nlohmann::json info = {
+            {"belt", orcapad::is_belt_printer(bundle)},
+            {"flavor", flavor},
+            {"junction_deviation", orcapad::uses_junction_deviation(bundle)},
+            {"shapers", orcapad::input_shaper_names(bundle)}};
+        const orcapad::WallSpeedLimits limits = orcapad::wall_speed_limits(bundle);
+        if (limits.resized.layer_height > 0.0) {
+            const auto entry = [](const orcapad::LayerSpeedLimit &limit) {
+                return nlohmann::json{{"layer_height", limit.layer_height}, {"speed", limit.speed}};
+            };
+            info["max_volumetric_speed"] = limits.max_volumetric_speed;
+            info["resized"] = entry(limits.resized);
+            info["preset"] = entry(limits.preset);
+            info["profiles"] = nlohmann::json::array();
+            for (const auto &limit : limits.profiles) info["profiles"].push_back(entry(limit));
+        }
+        if (!orcapad_copy_string(info.dump().c_str(), out_json))
+            return orcapad_fail(ORCA_STATUS_OUT_OF_MEMORY, operation,
+                                "could not allocate the calibration info");
+        return orcapad_ok();
+    });
+}
+
+orca_result orca_plater_run_calibration(orca_plater *plater,
+                                        orca_presets *presets,
+                                        const char *params_json,
+                                        orca_owned_string *out_json,
+                                        orca_revision *out_revision) {
+    constexpr const char *operation = "orca_plater_run_calibration";
+    if (out_json) *out_json = orcapad_empty_string();
+    if (out_revision) *out_revision = 0;
+    if (!plater)
+        return orcapad_fail(ORCA_STATUS_INVALID_HANDLE, operation,
+                            "plater handle is null");
+    if (!presets)
+        return orcapad_fail(ORCA_STATUS_INVALID_HANDLE, operation,
+                            "presets handle is null");
+    if (!params_json || !params_json[0] || !out_json || !out_revision)
+        return orcapad_fail(ORCA_STATUS_INVALID_ARGUMENT, operation,
+                            "parameters are empty or output pointer is null");
+    if (!plater->model.objects.empty())
+        return orcapad_fail(ORCA_STATUS_INVALID_MODEL, operation,
+                            "a calibration test needs an empty document");
+
+    return orcapad_guard(operation, [&]() -> orca_result {
+        Slic3r::Calib_Params params;
+        orcapad::FlowTest flow;
+        try {
+            using Slic3r::CalibMode;
+            static const std::map<std::string, CalibMode> tests = {
+                {"pa_line", CalibMode::Calib_PA_Line},
+                {"pa_pattern", CalibMode::Calib_PA_Pattern},
+                {"pa_tower", CalibMode::Calib_PA_Tower},
+                {"flow", CalibMode::Calib_Flow_Rate},
+                {"temperature", CalibMode::Calib_Temp_Tower},
+                {"volumetric_speed", CalibMode::Calib_Vol_speed_Tower},
+                {"vfa", CalibMode::Calib_VFA_Tower},
+                {"retraction", CalibMode::Calib_Retraction_tower},
+                {"shaping_frequency", CalibMode::Calib_Input_shaping_freq},
+                {"shaping_damping", CalibMode::Calib_Input_shaping_damp},
+                {"cornering", CalibMode::Calib_Cornering}};
+            const nlohmann::json json = nlohmann::json::parse(params_json);
+            params.mode = tests.at(json.at("test").get<std::string>());
+            params.start = json.value("start", params.start);
+            params.end = json.value("end", params.end);
+            params.step = json.value("step", params.step);
+            params.print_numbers = json.value("numbers", params.print_numbers);
+            params.accelerations = json.value("accelerations", params.accelerations);
+            params.speeds = json.value("speeds", params.speeds);
+            const auto range = [&](const char *key, double &from, double &to) {
+                if (!json.contains(key)) return;
+                from = json.at(key).at(0).get<double>();
+                to = json.at(key).at(1).get<double>();
+            };
+            range("frequency_x", params.freqStartX, params.freqEndX);
+            range("frequency_y", params.freqStartY, params.freqEndY);
+            params.shaper_type = json.value("shaper", params.shaper_type);
+            params.test_model = json.value("model", params.test_model);
+            params.vfa_layer_height = json.value("layer_height", params.vfa_layer_height);
+            params.nozzle_based_resize = json.value("resize", params.nozzle_based_resize);
+            flow.linear = json.value("linear", flow.linear);
+            flow.pass = json.value("pass", flow.pass);
+            flow.monotonic = json.value("monotonic", flow.monotonic);
+        } catch (const std::exception &error) {
+            return orcapad_fail(ORCA_STATUS_INVALID_ARGUMENT, operation,
+                                (std::string("the calibration parameters are not valid: ") +
+                                 error.what()).c_str());
+        }
+        const std::string problem =
+            orcapad::calibration_problem(params, flow, *presets->bundle);
+        if (!problem.empty())
+            return orcapad_fail(ORCA_STATUS_INVALID_ARGUMENT, operation, problem.c_str());
+        if (!orcapad_revision_available(*plater))
+            return orcapad_fail(ORCA_STATUS_INTERNAL_INVARIANT, operation,
+                                "document revision is exhausted");
+
+        // The presets are not part of the document's history: put them back
+        // by hand when the test cannot be set up.
+        struct PresetGuard {
+            Slic3r::PresetBundle &bundle;
+            Slic3r::DynamicPrintConfig printer, filament, print;
+            bool keep = false;
+            explicit PresetGuard(Slic3r::PresetBundle &b)
+                : bundle(b), printer(b.printers.get_edited_preset().config),
+                  filament(b.filaments.get_edited_preset().config),
+                  print(b.prints.get_edited_preset().config) {}
+            ~PresetGuard() {
+                if (keep) return;
+                bundle.printers.get_edited_preset().config = std::move(printer);
+                bundle.filaments.get_edited_preset().config = std::move(filament);
+                bundle.prints.get_edited_preset().config = std::move(print);
+            }
+        } guard(*presets->bundle);
+        OrcapadMutation mutation(*plater, "Calibration");
+        const Slic3r::Vec3d origin = orcapad_plate_origin(*plater, 0);
+        orcapad::CalibrationResult result = orcapad::run_calibration(
+            plater->model, *presets->bundle, params, flow, Slic3r::Vec3d::Zero(),
+            Slic3r::Vec2d(origin.x() + plater->bed_width / 2.0,
+                          origin.y() + plater->bed_depth / 2.0));
+        std::vector<orca_object_id> ids;
+        for (const Slic3r::ModelObject *object : plater->model.objects) {
+            if (!orcapad_register_object(*plater, *object))
+                return orcapad_fail(ORCA_STATUS_INTERNAL_INVARIANT, operation,
+                                    "engine returned an invalid or reused object ID");
+            ids.push_back(static_cast<orca_object_id>(object->id().id));
+        }
+        if (ids.empty())
+            return orcapad_fail(ORCA_STATUS_INVALID_MODEL, operation,
+                                "the test has no model");
+        const std::string notes = nlohmann::json{{"notes", result.notes}}.dump();
+        if (!orcapad_copy_string(notes.c_str(), out_json))
+            return orcapad_fail(ORCA_STATUS_OUT_OF_MEMORY, operation,
+                                "could not allocate the notes");
+        presets->bundle->printers.update_dirty();
+        presets->bundle->filaments.update_dirty();
+        presets->bundle->prints.update_dirty();
+        plater->calibration = std::move(result.params);
+        plater->calibration_objects = std::move(ids);
+        *out_revision = mutation.commit();
+        guard.keep = true;
+        return orcapad_ok();
+    });
+}
+
+/// The running calibration test, while the document still has its objects.
+static const Slic3r::Calib_Params *orcapad_calibration(const orca_plater &plater) {
+    if (!plater.calibration) return nullptr;
+    for (const Slic3r::ModelObject *object : plater.model.objects)
+        for (const orca_object_id id : plater.calibration_objects)
+            if (id == static_cast<orca_object_id>(object->id().id)) return &*plater.calibration;
+    return nullptr;
+}
+
+/// Desktop Plater::priv::update_print_volume_state .. _calib_pa_pattern_gen_gcode:
+/// the pattern's lines are custom G-code of the plate being sliced.
+static void orcapad_draw_calibration(const orca_plater &plater, orca_presets *presets,
+                                     Slic3r::Model &plate_model, int32_t plate_index) {
+    const Slic3r::Calib_Params *params = orcapad_calibration(plater);
+    if (params && presets && params->mode == Slic3r::CalibMode::Calib_PA_Pattern)
+        orcapad::add_pressure_advance_gcode(
+            plate_model, *params, presets->bundle->full_config(),
+            presets->bundle->is_bbl_vendor(), Slic3r::Vec3d::Zero(), plate_index);
 }
 
 orca_result orca_plater_object_delete(orca_plater *plater,
@@ -8199,7 +8389,9 @@ orca_result orca_plater_slice_to_gcode_with_presets(
             orcapad_build_plate_model(*plater, operation, plater->current_plate, plate_model);
         if (filtered.code != ORCA_STATUS_OK) return filtered;
         Slic3r::Print print;
+        orcapad_draw_calibration(*plater, presets, plate_model, plater->current_plate);
         print.apply(plate_model, std::move(config));
+        if (const Slic3r::Calib_Params *test = orcapad_calibration(*plater)) print.set_calib_params(*test);
         print.is_BBL_printer() = presets->bundle->is_bbl_vendor();
         // Desktop PartPlate::set_print parity: plate origin + index + name
         // ({plate_name} G-code placeholder; slice-all sets it per plate).
@@ -8302,7 +8494,9 @@ static orca_result orcapad_slice_plate(
             aggregate.warnings.end(), repairs.begin(), repairs.end());
 
     Slic3r::Print print;
+    orcapad_draw_calibration(plater, presets, plate_model, plate_index);
     print.apply(plate_model, std::move(config));
+    if (const Slic3r::Calib_Params *test = orcapad_calibration(plater)) print.set_calib_params(*test);
     print.is_BBL_printer() = presets ? presets->bundle->is_bbl_vendor() : false;
     // Desktop PartPlate::set_print: plate origin/index/name per plate.
     print.set_plate_origin(orcapad_plate_origin(plater, plate_index));

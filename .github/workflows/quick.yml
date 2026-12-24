@@ -38,7 +38,7 @@ jobs:
         run: ./.github/scripts/select-xcode.sh
       - name: Engine slice
         env:
-          KEY: ${{ hashFiles('Bridge/engine-cxx/**', 'Bridge/shim/**', 'Bridge/engine-sources.sh', 'Bridge/build-core.sh', 'Bridge/build-xcframework.sh', 'Bridge/tools/fetch-host-headers.sh', 'Bridge/tools/gen_nlopt.py', 'Bridge/tools/fetch-occt.sh') }}
+          KEY: ${{ hashFiles('Bridge/engine-cxx/**', 'Bridge/shim/**', 'Bridge/engine-sources.sh', 'Bridge/build-core.sh', 'Bridge/build-xcframework.sh', 'Bridge/tools/fetch-host-headers.sh', 'Bridge/tools/gen_nlopt.py') }}
           ORCAPAD_CC_LAUNCHER: ccache
           ORCAPAD_SLICES: simulator
         run: |

@@ -7,7 +7,7 @@ extern "C" {
 #endif
 
 /// Version of the C ABI contract in this header. Callers verify it at runtime.
-#define ORCA_BRIDGE_ABI_VERSION ((uint32_t)44)
+#define ORCA_BRIDGE_ABI_VERSION ((uint32_t)45)
 
 typedef int32_t orca_status_code;
 #define ORCA_STATUS_OK                     ((orca_status_code)0)
@@ -1111,6 +1111,34 @@ void orca_preset_entry_dispose(orca_preset_entry *entry);
 orca_result orca_presets_print_volume(orca_presets *presets,
                                       double *out_min_x, double *out_min_y,
                                       double *out_max_x, double *out_max_y);
+
+/// Calibration tests (ABI v45; desktop menu Calibration).
+/// What the dialogs show, from the edited presets: a caller-owned JSON object
+/// { "belt", "flavor" ("marlin", "marlin2", "klipper", "reprap" or "other"),
+///   "junction_deviation", "shapers": [..], "max_volumetric_speed",
+///   "resized", "preset": { "layer_height", "speed" }, "profiles": [..] };
+/// the speeds are the fastest outer wall at that layer height, and are absent
+/// when the filament has no volumetric limit.
+orca_result orca_presets_calibration_info(orca_presets *presets,
+                                          orca_owned_string *out_json);
+/// Starts a test on an EMPTY document: adds desktop's test model to the first
+/// plate, changes the edited presets as desktop does, and makes later slices
+/// of this document vary what is tested. `params_json` is an object with
+///   "test": "pa_line", "pa_pattern", "pa_tower", "flow", "temperature",
+///           "volumetric_speed", "vfa", "retraction", "shaping_frequency",
+///           "shaping_damping" or "cornering";
+///   "start", "end", "step", "numbers", "accelerations", "speeds",
+///   "frequency_x", "frequency_y" ([start, end]), "shaper", "model" (index),
+///   "layer_height" (VFA, 0 = nozzle / 2), "resize", and for the flow test
+///   "linear", "pass" (1 or 2), "monotonic".
+/// Values desktop's dialog refuses give INVALID_ARGUMENT with its message.
+/// `out_json` is { "notes": [..] }, messages desktop shows as notifications.
+/// On failure neither document nor presets change.
+orca_result orca_plater_run_calibration(orca_plater *plater,
+                                        orca_presets *presets,
+                                        const char *params_json,
+                                        orca_owned_string *out_json,
+                                        orca_revision *out_revision);
 
 /// Desktop Tab::save_preset: saves the edited preset of `kind` as the user
 /// preset `name` (new, or overwriting an existing user preset), selects it,

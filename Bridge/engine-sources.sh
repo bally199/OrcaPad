@@ -246,8 +246,32 @@ engine_sources() {
         printf 'cxx\t%s\t%s\n' "$TBB/src/tbb/$f.cpp" "$TBBF"
     done
 
-    # adapter stubs (STEP/DRC/SVG — loud throws, upstream untouched)
+    # Draco 1.5.7 (engine_fetch_deps): the codec, without its transcoder,
+    # tools and tests. DRC import / export, and the calibration models.
+    local DRACO="$ROOT/Bridge/cache/draco"
+    while IFS= read -r f; do
+        printf 'cxx\t%s\t-I%s/src -I%s/gen -w\n' "$f" "$DRACO" "$DRACO"
+    done < <(find "$DRACO/src/draco" -name '*.cc' \
+                 ! -name '*_test*' ! -path '*/tools/*' ! -path '*/javascript/*' ! -path '*/maya/*' \
+                 ! -path '*/unity/*' ! -path '*/webgpu/*' ! -path '*/animation/*' ! -path '*/scene/*' \
+                 ! -path '*/material/*' ! -path '*/texture/*' ! -path '*/io/*' ! -name 'draco_test*' \
+                 | LC_ALL=C sort)
+    printf 'cxx\t%s\t-I%s/src -I%s/gen\n' "$SRC/libslic3r/Format/DRC.cpp" "$DRACO" "$DRACO"
+
+    # boost::iostreams' compiled bit that DRC.cpp maps files with.
+    printf 'cxx\t%s\t-DBOOST_IOSTREAMS_SOURCE -DBOOST_IOSTREAMS_NO_LIB\n' \
+        "$ROOT/Bridge/cache/boost-iostreams-1.90/src/mapped_file.cpp"
+
+    # Mesh boolean: vendored mcut and the engine's CGAL side.
+    for f in bvh frontend hmesh kernel math mcut preproc; do
+        printf 'cxx\t%s\t-I%s/include -w\n' "$DEPS/mcut/source/$f.cpp" "$DEPS/mcut"
+    done
+    printf 'c\t%s\t-I%s/include -w\n' "$DEPS/mcut/source/shewchuk.c" "$DEPS/mcut"
+    printf 'cxx\t%s\t-I%s/include -include boost/multiprecision/gmp.hpp\n' "$SRC/libslic3r/MeshBoolean.cpp" "$DEPS/mcut"
+
+    # adapter stubs (STEP/SVG — loud throws, upstream untouched)
     printf 'cxx\t%s\n' "$ROOT/Bridge/engine-cxx/format_stubs.cpp"
+    printf 'cxx\t%s\n' "$ROOT/Bridge/engine-cxx/orca_calibration.cpp"
     # real thumbnail parse/encode (PNG via miniz, QOI vendored; JPEG hits the
     # loud adapter below)
     printf 'cxx\t%s\n' "$SRC/libslic3r/GCode/Thumbnails.cpp"
@@ -322,6 +346,24 @@ engine_fetch_deps() {
     fi
     grep -q '^#ifndef __TBB_RESUMABLE_TASKS$' "$TBB_CONFIG" ||
         { echo "FATAL: could not make __TBB_RESUMABLE_TASKS overridable in oneTBB" >&2; return 1; }
+    # Draco 1.5.7 (OrcaSlicer's pin, deps/Draco/Draco.cmake), by commit.
+    local DRACO_COMMIT=8786740086a9f4d83f44aa83badfbea4dce7a1b5
+    if [ ! -f "$ROOT/Bridge/cache/draco/src/draco/mesh/mesh.h" ]; then
+        echo "==> fetching Draco 1.5.7 into Bridge/cache/" >&2
+        rm -rf "$ROOT/Bridge/cache/draco"
+        git clone -q --depth 1 -b 1.5.7 https://github.com/google/draco "$ROOT/Bridge/cache/draco"
+    fi
+    [ "$(git -C "$ROOT/Bridge/cache/draco" rev-parse HEAD)" = "$DRACO_COMMIT" ] ||
+        { echo "FATAL: Bridge/cache/draco is not Draco 1.5.7 ($DRACO_COMMIT)" >&2; return 1; }
+    if [ ! -f "$ROOT/Bridge/cache/draco/gen/draco/draco_features.h" ]; then
+        # What its CMake configure step writes for a default build.
+        mkdir -p "$ROOT/Bridge/cache/draco/gen/draco"
+        printf '#ifndef DRACO_FEATURES_H_\n#define DRACO_FEATURES_H_\n%s\n%s\n%s\n%s\n%s\n%s\n#endif\n' \
+            '#define DRACO_POINT_CLOUD_COMPRESSION_SUPPORTED' '#define DRACO_MESH_COMPRESSION_SUPPORTED' \
+            '#define DRACO_NORMAL_ENCODING_SUPPORTED' '#define DRACO_STANDARD_EDGEBREAKER_SUPPORTED' \
+            '#define DRACO_PREDICTIVE_EDGEBREAKER_SUPPORTED' '#define DRACO_BACKWARDS_COMPATIBILITY_SUPPORTED' \
+            > "$ROOT/Bridge/cache/draco/gen/draco/draco_features.h"
+    fi
     if [ ! -f "$ROOT/Bridge/cache/boost-filesystem-1.90/src/path.cpp" ]; then
         echo "==> fetching boost.filesystem 1.90 sources into Bridge/cache/" >&2
         git clone -q --depth 1 -b boost-1.90.0 https://github.com/boostorg/filesystem \
@@ -329,6 +371,13 @@ engine_fetch_deps() {
     fi
     [ -f "$ROOT/Bridge/cache/boost-filesystem-1.90/src/path.cpp" ] ||
         { echo "FATAL: boost.filesystem fetch failed" >&2; return 1; }
+    if [ ! -f "$ROOT/Bridge/cache/boost-iostreams-1.90/src/mapped_file.cpp" ]; then
+        echo "==> fetching boost.iostreams 1.90 sources into Bridge/cache/" >&2
+        git clone -q --depth 1 -b boost-1.90.0 https://github.com/boostorg/iostreams \
+            "$ROOT/Bridge/cache/boost-iostreams-1.90"
+    fi
+    [ -f "$ROOT/Bridge/cache/boost-iostreams-1.90/src/mapped_file.cpp" ] ||
+        { echo "FATAL: boost.iostreams fetch failed" >&2; return 1; }
     if [ ! -f "$ROOT/Bridge/cache/boost-thread-1.90/src/pthread/thread.cpp" ]; then
         echo "==> fetching boost.thread 1.90 sources into Bridge/cache/" >&2
         git clone -q --depth 1 -b boost-1.90.0 https://github.com/boostorg/thread \
