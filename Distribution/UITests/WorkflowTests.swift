@@ -214,6 +214,59 @@ final class WorkflowTests: XCTestCase {
         shot("step-plate")
     }
 
+    /// A Bambu Lab printer in LAN mode, from adding it to a started print.
+    /// The printer is test_bambu.py, started by sim-screenshots.sh.
+    func testBambu() {
+        launch(tab: "prepare")
+        XCTAssertTrue(combo.waitForExistence(timeout: 60))
+        waitUntilEnabled(combo, 60)
+        choosePrinter("Bambu Lab P1S 0.4 nozzle")
+        addCube()
+        app.buttons["tab.device"].tap()
+        let add = app.buttons["Add printer"].exists ? app.buttons["Add printer"] : app.buttons["Add printer…"]
+        if add.waitForExistence(timeout: 10) {
+            add.tap()
+        } else {
+            app.buttons["Printers"].tap()
+            app.buttons["Add printer…"].tap()
+        }
+        let name = app.textFields["Name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 20))
+        name.tap()
+        name.typeText("Workshop P1S")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Host type'")).firstMatch.tap()
+        app.buttons["Bambu Lab (LAN mode)"].tap()
+        let address = app.textFields["bambu.address"]
+        XCTAssertTrue(address.waitForExistence(timeout: 10))
+        address.tap()
+        address.typeText("127.0.0.1")
+        app.secureTextFields["bambu.code"].tap()
+        app.secureTextFields["bambu.code"].typeText("12345678")
+        shot("bambu-editor")
+        app.buttons["Save"].tap()
+        XCTAssertTrue(app.staticTexts["P1S"].waitForExistence(timeout: 60), "no answer from the printer")
+        settle(1)
+        shot("bambu-status")
+        app.buttons["tab.prepare"].tap()
+        let slice = app.buttons["action.slice"]
+        waitUntilEnabled(slice, 30)
+        slice.tap()
+        let print = app.buttons["action.print"]
+        XCTAssertTrue(print.waitForExistence(timeout: 240))
+        waitUntilEnabled(print, 240)
+        print.tap()
+        let send = app.buttons["bambu.send"]
+        XCTAssertTrue(send.waitForExistence(timeout: 30))
+        settle(3)
+        shot("bambu-send")
+        waitUntilEnabled(send, 30)
+        send.tap()
+        XCTAssertTrue(
+            app.staticTexts["Uploaded; the print is starting."].waitForExistence(timeout: 240),
+            "the print was not started")
+        shot("bambu-sent")
+    }
+
     private func openCalibration(_ name: String) {
         if isPad {
             app.buttons["menu.calibration"].tap()

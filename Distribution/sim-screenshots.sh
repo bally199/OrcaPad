@@ -91,6 +91,11 @@ for label, t in (("ipad", ipad), ("iphone", iphone)):
 PY
 cat "$WORK/devices.txt"
 
+# The printer of testBambu.
+/usr/bin/python3 "$ROOT/Bridge/tools/plugin-host/test_bambu.py" serve > "$OUT_DIR/bambu-printer.log" 2>&1 &
+PRINTER=$!
+trap 'kill "$PRINTER" 2>/dev/null || true' EXIT
+
 FAILED=""
 # (fd 3: simctl must not swallow the device list from stdin)
 while IFS=$'\t' read -r label devtype runtime devname runtimename <&3; do

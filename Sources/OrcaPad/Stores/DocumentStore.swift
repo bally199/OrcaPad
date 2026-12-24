@@ -724,19 +724,20 @@ final class DocumentStore {
     /// Desktop "Export plate sliced file": the sliced-3MF export restricted
     /// to the SELECTED plate (ABI v40). An empty plate is rejected by the
     /// Bridge with a typed error — surfaced here as the status message.
+    @discardableResult
     func exportGcode3mfCurrentPlate(
         projectName: String, presets: EnginePresets, bed: EngineBed
-    ) async {
+    ) async -> URL? {
         guard let input = beginSlicing() else {
             status.report(.document, "export blocked: document is not ready or is busy")
-            return
+            return nil
         }
         defer { finishSlicing() }
         guard let plate = currentPlate else {
             status.report(.document, failure: .invariant(
                 operation: "export plate sliced 3MF",
                 diagnostic: "no plate is selected"))
-            return
+            return nil
         }
         let name = projectName.isEmpty ? "plater" : projectName
         do {
@@ -774,6 +775,7 @@ final class DocumentStore {
                 status.report(
                     .document,
                     "sliced 3MF ready: \(target.lastPathComponent) \u{00b7} ~\(minutes) min print\(warningNote)")
+                return target
             case .failure(let failure):
                 status.report(.document, failure: failure)
             }
@@ -781,6 +783,7 @@ final class DocumentStore {
             status.report(.document, failure: AppFailure.wrap(
                 error, operation: "prepare plate sliced 3MF export"))
         }
+        return nil
     }
 
     /// Background-session autosave (desktop auto-backup subset): a fast,

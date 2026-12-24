@@ -161,6 +161,17 @@ final class PluginStore {
         }
     }
 
+    /// The app's own use of the interpreter (bambu_lan.py).
+    func callHost<Value: Decodable & Sendable>(
+        _ function: String, _ values: [String: any Sendable], as type: Value.Type
+    ) async throws -> Value {
+        guard isAvailable else {
+            throw PluginError(type: "", message: "This build of OrcaPad has no Python, which this needs.")
+        }
+        try await startRuntime()
+        return try await PluginRuntime.call(function, values, as: type)
+    }
+
     private func startRuntime() async throws {
         if let runtime { return try await runtime.value }
         PluginRuntime.setHandler { [weak self] plugin, method, json in

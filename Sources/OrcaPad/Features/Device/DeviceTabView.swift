@@ -37,7 +37,8 @@ struct DeviceTabView: View {
     }
 
     private var selectedURL: URL? {
-        guard let selected, case .success(let url) = PrinterStore.webUIURL(for: selected) else {
+        guard let selected, selected.hostType != BambuLan.hostType,
+              case .success(let url) = PrinterStore.webUIURL(for: selected) else {
             return nil
         }
         return url
@@ -74,7 +75,9 @@ struct DeviceTabView: View {
                     )
                 }
                 .sheet(isPresented: $sendPresented) {
-                    if let selected {
+                    if let selected, selected.hostType == BambuLan.hostType {
+                        BambuSendSheet(printer: selected)
+                    } else if let selected {
                         SendGcodeSheet(printer: selected)
                     }
                 }
@@ -138,6 +141,9 @@ struct DeviceTabView: View {
     private var content: some View {
         if !store.isLoaded {
             ProgressView("Loading printers…")
+        } else if let printer = selected, printer.hostType == BambuLan.hostType {
+            BambuPrinterView(printer: printer) { editorTarget = .edit(printer) }
+                .id(printer.name)
         } else if let printer = selected {
             switch PrinterStore.webUIURL(for: printer) {
             case .success(let url):
@@ -155,7 +161,7 @@ struct DeviceTabView: View {
             ContentUnavailableView {
                 Label("No printers", systemImage: "printer")
             } description: {
-                Text("Add your printer (Moonraker/Klipper or OctoPrint) to use its web interface here and send G-code from OrcaPad.")
+                Text("Add your printer (Moonraker/Klipper, OctoPrint, a Bambu Lab printer in LAN mode and others) to watch it here and send G-code from OrcaPad.")
             } actions: {
                 Button("Add printer") { editorTarget = .add }
                     .buttonStyle(.borderedProminent)
@@ -457,6 +463,7 @@ enum PrinterHostKind {
         ("crealityprint", "Creality Print (LAN)"),
         ("elegoolink", "ElegooLink"),
         ("flashforge", "Flashforge"),
+        (BambuLan.hostType, "Bambu Lab (LAN mode)"),
         ("obico", "Obico"),
         ("prusaconnect", "PrusaConnect"),
         ("simplyprint", "SimplyPrint"),
@@ -481,6 +488,7 @@ enum PrinterHostKind {
         case "crealityprint": return "printer.dotmatrix.fill"
         case "elegoolink": return "link"
         case "flashforge": return "cube.transparent"
+        case BambuLan.hostType: return "square.stack.3d.up"
         case "obico": return "cloud"
         case "prusaconnect": return "globe"
         case "simplyprint": return "cloud.fill"
@@ -772,9 +780,41 @@ private struct PhysicalPrinterEditor: View {
         value.hasPrefix("http://") || value.hasPrefix("https://")
     }
 
+    private var isBambu: Bool { hostType == BambuLan.hostType }
+
+    /// The address alone, whatever was typed or pasted.
+    private var bambuAddress: String {
+        var text = url.trimmingCharacters(in: .whitespaces)
+        for prefix in ["http://", "https://"] where text.hasPrefix(prefix) {
+            text.removeFirst(prefix.count)
+        }
+        return String(text.prefix { $0 != "/" && $0 != ":" })
+    }
+
+    @ViewBuilder
+    private var bambuSection: some View {
+        Section {
+            TextField("IP address", text: $url)
+                .keyboardType(.numbersAndPunctuation)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .accessibilityIdentifier("bambu.address")
+            SecureField("Access code", text: $apiKey)
+                .accessibilityIdentifier("bambu.code")
+            TextField("Serial number (read from the printer)", text: $webUI)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.characters)
+        } header: {
+            Text("Connection")
+        } footer: {
+            Text("On the printer's screen, the network (WLAN) page shows the IP address and access code. Switch on “LAN Only Mode” there, and “Developer Mode” below it on newer firmware; without it the printer only starts prints sent by Bambu's own software. OrcaPad talks to the printer directly and does not use Bambu's cloud.")
+        }
+    }
+
     private var canSave: Bool {
-        !name.trimmingCharacters(in: .whitespaces).isEmpty && Self.isHTTP(url)
-            && (webUI.isEmpty || Self.isHTTP(webUI))
+        let isNamed = !name.trimmingCharacters(in: .whitespaces).isEmpty
+        if isBambu { return isNamed && !bambuAddress.isEmpty && !apiKey.isEmpty }
+        return isNamed && Self.isHTTP(url) && (webUI.isEmpty || Self.isHTTP(webUI))
     }
 
     var body: some View {
@@ -796,6 +836,9 @@ private struct PhysicalPrinterEditor: View {
                         }
                     }
                 }
+                if isBambu {
+                    bambuSection
+                } else {
                 Section {
                     TextField("Host URL", text: $url)
                         .keyboardType(.URL)
@@ -812,6 +855,7 @@ private struct PhysicalPrinterEditor: View {
                     Text("Host URL receives uploads, e.g. http://192.168.1.51 (Moonraker behind Mainsail/Fluidd) or http://192.168.1.51:7125 (Moonraker directly). Cloud hosts use their fixed service address (prefilled); paste the account/token as the API key. Flashforge takes the printer's LAN address with API key \"serial:checkCode\". Device UI URL is the web page shown in this tab when it differs from the host URL, e.g. http://192.168.1.51 for Mainsail.")
                 }
                 discoverySection
+                }
             }
             .navigationTitle(existing == nil ? "Add printer" : "Edit printer")
             .navigationBarTitleDisplayMode(.inline)
@@ -824,9 +868,9 @@ private struct PhysicalPrinterEditor: View {
                         onDone(PrinterStore.Record(
                             name: name.trimmingCharacters(in: .whitespaces),
                             hostType: hostType,
-                            url: Self.normalized(url),
+                            url: isBambu ? bambuAddress : Self.normalized(url),
                             webUI: Self.normalized(webUI),
-                            apiKey: apiKey,
+                            apiKey: apiKey.trimmingCharacters(in: .whitespaces),
                             presetNames: existing?.presetNames ?? [defaultPreset]
                         ))
                         dismiss()
@@ -835,7 +879,7 @@ private struct PhysicalPrinterEditor: View {
                 }
             }
             .onChange(of: url) { _, value in
-                if !value.isEmpty, !value.hasPrefix("http") { url = "http://\(value)" }
+                if !isBambu, !value.isEmpty, !value.hasPrefix("http") { url = "http://\(value)" }
             }
             .onChange(of: hostType) { _, kind in
                 // Desktop PhysicalPrinterDialog prefills each cloud host's
@@ -846,7 +890,7 @@ private struct PhysicalPrinterEditor: View {
                 }
             }
             .onChange(of: webUI) { _, value in
-                if !value.isEmpty, !value.hasPrefix("http") { webUI = "http://\(value)" }
+                if !isBambu, !value.isEmpty, !value.hasPrefix("http") { webUI = "http://\(value)" }
             }
             .onAppear {
                 if let existing {

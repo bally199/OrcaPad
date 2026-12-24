@@ -63,12 +63,39 @@ final class PrinterStore {
         }
         switch result {
         case .success(let records):
-            printers = records
+            printers = (records + bambuPrinters())
+                .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
             isLoaded = true
         case .failure(let failure):
             status.report(.device, failure: failure)
         }
     }
+
+    private func bambuPrinters() -> [Record] {
+        do {
+            return try BambuLan.load()
+        } catch {
+            status.report(.device, failure: .wrap(error, operation: "read Bambu printers"))
+            return []
+        }
+    }
+
+    /// Bambu printers are not the engine's: stored beside them. False when
+    /// that failed.
+    private func changeBambu(_ operation: String, _ change: (inout [Record]) -> Void) -> Bool {
+        do {
+            var records = try BambuLan.load()
+            change(&records)
+            try BambuLan.save(records)
+            return true
+        } catch {
+            status.report(.device, failure: .wrap(error, operation: operation))
+            return false
+        }
+    }
+
+    /// What a Bambu printer said when it was last asked.
+    func setPhase(_ phase: PrinterPhase, for name: String) { phases[name] = phase }
 
     /// Stores a change made on the user's behalf (a plugin's): waits for its
     /// turn and leaves the shown printer as it is.
@@ -87,6 +114,20 @@ final class PrinterStore {
         guard !isSaving else {
             status.report(.device, "save printer blocked: another save is running")
             return false
+        }
+        if record.hostType == BambuLan.hostType {
+            // Re-typing an engine printer as a Bambu one would leave both.
+            if printers.contains(where: { $0.name == record.name && $0.hostType != record.hostType }) {
+                await delete(record.name, presets: engine)
+            }
+            guard changeBambu("save printer", { records in
+                records.removeAll { $0.name == record.name }
+                records.append(record)
+            }) else { return false }
+            if selecting { select(record.name) }
+            await reload(presets: engine)
+            status.report(.device, "\(record.name): saved")
+            return true
         }
         isSaving = true
         let result = await BackgroundWork.run(operation: "save physical printer") {
@@ -115,6 +156,13 @@ final class PrinterStore {
     func delete(_ name: String, presets engine: EnginePresets) async {
         guard !isSaving else {
             status.report(.device, "delete printer blocked: another save is running")
+            return
+        }
+        if printers.contains(where: { $0.name == name && $0.hostType == BambuLan.hostType }) {
+            if changeBambu("delete printer", { $0.removeAll { $0.name == name } }) {
+                await reload(presets: engine)
+                status.report(.device, "\(name): deleted")
+            }
             return
         }
         isSaving = true
@@ -153,11 +201,13 @@ final class PrinterStore {
     /// any HTTP answer — even 404 — proves the host is up).
     func refreshStatuses() async {
         guard !printers.isEmpty else { return }
-        for printer in printers where phases[printer.name] != .online {
+        for printer in printers
+        where phases[printer.name] != .online && printer.hostType != BambuLan.hostType {
             phases[printer.name] = .checking
         }
         await withTaskGroup(of: (String, Bool).self) { group in
-            for printer in printers {
+            // A Bambu printer is asked by its own page (BambuPrinterView).
+            for printer in printers where printer.hostType != BambuLan.hostType {
                 guard case .success(let url) = Self.webUIURL(for: printer) else {
                     phases[printer.name] = .offline
                     continue

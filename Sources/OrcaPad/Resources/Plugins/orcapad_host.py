@@ -814,7 +814,17 @@ def _notification_action(id):
     return result is None or bool(result)
 
 
+def _bambu(**values):
+    """The app's own use of this Python, no plugin's (bambu_lan.py)."""
+    import bambu_lan
+    try:
+        return bambu_lan.run(**values)
+    except bambu_lan.PrinterError as error:
+        return {"problem": str(error)}
+
+
 _FUNCTIONS = {
+    "bambu": _bambu,
     "load": _load, "unload": _unload, "execute": _execute, "page": _page,
     "page_message": _page_message, "config_ui": _config_ui, "default_config": _default_config,
     "lifecycle": _lifecycle, "window_event": _window_event,
