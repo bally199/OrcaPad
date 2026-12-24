@@ -34,7 +34,7 @@ DERIVED="${DERIVED:-$WORK/dd}"
 # Every dotted name in the sources that is not one of our own identifiers:
 # testIconsExist looks each up as an SF Symbol.
 grep -rhoE --include='*.swift' '"[a-z][a-z0-9]*([.][a-z0-9]+)+"' "$ROOT/Sources/OrcaPad" | tr -d '"' |
-    grep -vE '^(action|api|menu|prepare[.]mode|preset|presets|process|recent|slice|tips|units|upload)[.]' |
+    grep -vE '^(action|api|app|bambu|calibration|cloud|config|menu|page|permission|plugin|plugins|preferences|prepare[.]mode|preset|presets|process|recent|slice|step|tips|tool[.]orcaslicer|ui|units|upload|window|www)[.]|[.]com$' |
     sort -u > "$OUT_DIR/symbols.txt"
 cp "$ROOT/Bridge/tools/fixtures/box-and-cylinder.step" "$OUT_DIR/"
 
@@ -91,10 +91,8 @@ for label, t in (("ipad", ipad), ("iphone", iphone)):
 PY
 cat "$WORK/devices.txt"
 
-# The printer of testBambu.
-/usr/bin/python3 "$ROOT/Bridge/tools/plugin-host/test_bambu.py" serve > "$OUT_DIR/bambu-printer.log" 2>&1 &
-PRINTER=$!
-trap 'kill "$PRINTER" 2>/dev/null || true' EXIT
+PRINTER=""
+trap '[ -z "$PRINTER" ] || kill "$PRINTER" 2>/dev/null || true' EXIT
 
 FAILED=""
 # (fd 3: simctl must not swallow the device list from stdin)
@@ -104,11 +102,17 @@ while IFS=$'\t' read -r label devtype runtime devname runtimename <&3; do
     UDID="$(xcrun simctl create "orcapad-$label" "$devtype" "$runtime")"
     xcrun simctl boot "$UDID"
     xcrun simctl bootstatus "$UDID" -b >/dev/null
+    # The printer of testBambu, a new one: it is busy once it was sent a job.
+    /usr/bin/python3 "$ROOT/Bridge/tools/plugin-host/test_bambu.py" serve < /dev/null > "$OUT_DIR/$label-bambu-printer.log" 2>&1 &
+    PRINTER=$!
     TEST_RUNNER_SHOTS_DIR="$OUT_DIR" limited 1500 xcodebuild test-without-building \
         -xctestrun "$XCTESTRUN" -destination "id=$UDID" \
         -parallel-testing-enabled NO ${SELECTED[@]+"${SELECTED[@]}"} \
         -resultBundlePath "$WORK/$label.xcresult" < /dev/null \
         > "$OUT_DIR/$label-tests.log" 2>&1 || FAILED="$FAILED $label"
+    kill "$PRINTER" 2>/dev/null || true
+    wait "$PRINTER" 2>/dev/null || true
+    PRINTER=""
     grep -E "^Test Case .*(passed|failed|skipped)|error: -|: error:" "$OUT_DIR/$label-tests.log" || true
     limited 120 xcrun simctl spawn "$UDID" log show --last 20m --style compact \
         --predicate 'process == "OrcaPad" AND subsystem BEGINSWITH "ie.duz"' \

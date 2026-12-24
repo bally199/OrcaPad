@@ -5103,7 +5103,8 @@ static void test_cloud_sync(const std::string &data_dir) {
           std::string::npos);
     GUARD(w3, orca_presets_cloud_payload(presets, 1, "OrcaPad Cloud PLA", &owned));
     expect_ok(w3, "payload after a conflict");
-    CHECK(owned_json(owned).find("\"filament_flow_ratio\":\"0.91\"") != std::string::npos);
+    // (one value per extruder variant of the printer: "0.91,0.91")
+    CHECK(owned_json(owned).find("\"filament_flow_ratio\":\"0.91") != std::string::npos);
     // The user takes the cloud's.
     GUARD(w4, orca_presets_apply_cloud_pull(
                   presets, rival.c_str(),
@@ -5114,7 +5115,7 @@ static void test_cloud_sync(const std::string &data_dir) {
           std::string::npos);
     GUARD(w5, orca_presets_cloud_payload(presets, 1, "OrcaPad Cloud PLA", &owned));
     expect_ok(w5, "payload after taking");
-    CHECK(owned_json(owned).find("\"filament_flow_ratio\":\"0.89\"") != std::string::npos);
+    CHECK(owned_json(owned).find("\"filament_flow_ratio\":\"0.89") != std::string::npos);
     // The cloud took the new one.
     const std::string local_id = "0f0f0f0f-aaaa-4bbb-8ccc-000000000009";
     GUARD(w6, orca_presets_cloud_pushed(presets, 1, "OrcaPad Local Only", local_id.c_str(), 4102445001LL));
@@ -5135,9 +5136,12 @@ static void test_cloud_sync(const std::string &data_dir) {
     expect_ok(x0, "change it");
     GUARD(x1, orca_presets_save_user(presets, 1, "OrcaPad Cloud PLA", 0));
     expect_ok(x1, "save it");
+    std::string local_payload = filament_payload;
+    for (size_t at_name; (at_name = local_payload.find("OrcaPad Cloud PLA")) != std::string::npos;)
+        local_payload.replace(at_name, strlen("OrcaPad Cloud PLA"), "OrcaPad Local Only");
     const std::string same_age = cloud_pull({
         cloud_profile(filament_id, "OrcaPad Cloud PLA", 4102445000LL, rival_payload),
-        cloud_profile(local_id, "OrcaPad Local Only", 4102445001LL, filament_payload)});
+        cloud_profile(local_id, "OrcaPad Local Only", 4102445001LL, local_payload)});
     GUARD(x2, orca_presets_apply_cloud_pull(presets, same_age.c_str(), nullptr, &owned));
     expect_ok(x2, "pull of the same age");
     CHECK(owned_json(owned).find("\"conflicts\":[]") != std::string::npos);
@@ -5924,8 +5928,10 @@ static void test_step_and_drc(const std::string &dir) {
     const char *fixtures = getenv("ORCAPAD_TEST_FIXTURES_DIR");
     CHECK(fixtures != nullptr);
     if (!fixtures) return;
+    // two products, and one product whose two solids are a compound
     const std::string step = std::string(fixtures) + "/box-and-cylinder.step";
-    const auto import = [&](const std::string &path, uint32_t objects, size_t *triangles) {
+    const std::string compound = std::string(fixtures) + "/compound.step";
+    const auto import = [&](const std::string &path, int32_t parts, size_t *triangles) {
         orca_plater *plater = nullptr;
         GUARD(g0, orca_plater_new(&plater));
         expect_ok(g0, "plater_new");
@@ -5935,8 +5941,9 @@ static void test_step_and_drc(const std::string &dir) {
         GUARD(g1, orca_plater_import_model(plater, path.c_str(), 100.0, 100.0, &first, &count, &revision));
         if (!g1.ok()) fprintf(stderr, "  %s: %s\n", path.c_str(), g1.diagnostic());
         expect_ok(g1, path.c_str());
-        CHECK_EQ(count, objects);
+        CHECK_EQ(count, 1u);
         orca_scene_snapshot snapshot = take_snapshot(plater);
+        CHECK_EQ(snapshot.objects[0].volume_count, parts);
         *triangles = 0;
         double low[3] = {1e300, 1e300, 1e300}, high[3] = {-1e300, -1e300, -1e300};
         for (int32_t i = 0; i < snapshot.object_count; ++i) {
@@ -5959,7 +5966,7 @@ static void test_step_and_drc(const std::string &dir) {
         return plater;
     };
     size_t fine = 0, coarse = 0, split = 0, packed = 0;
-    orca_plater *plater = import(step, 1, &fine);
+    orca_plater *plater = import(step, 2, &fine);
     CHECK(fine > 50);
     // out as Draco and back in
     const std::string drc = dir + "/step.drc", all = dir + "/step-all.drc";
@@ -5974,17 +5981,22 @@ static void test_step_and_drc(const std::string &dir) {
     CHECK_EQ(packed, fine);
     orca_plater_free(import(all, 1, &packed));
     CHECK_EQ(packed, fine);
-    // the dialog's settings
+    // the dialog's settings; "split compound" makes the solids parts of one
+    // object, as on desktop
     GUARD(s1, orca_engine_set_step_import(0.1, 1.0, 0));
     expect_ok(s1, "coarse");
-    orca_plater_free(import(step, 1, &coarse));
+    orca_plater_free(import(step, 2, &coarse));
     CHECK(coarse < fine);
     GUARD(s2, orca_engine_set_step_import(0.003, 0.5, 1));
     expect_ok(s2, "split");
     orca_plater_free(import(step, 2, &split));
     CHECK_EQ(split, fine);
+    orca_plater_free(import(compound, 2, &split));
+    CHECK_EQ(split, fine);
     GUARD(s3, orca_engine_set_step_import(0.003, 0.5, 0));
     expect_ok(s3, "defaults");
+    orca_plater_free(import(compound, 1, &split));
+    CHECK_EQ(split, fine);
     GUARD(e1, orca_engine_set_step_import(0.0, 0.5, 0));
     expect_code(e1, ORCA_STATUS_INVALID_ARGUMENT, "linear deflection");
     GUARD(e2, orca_engine_set_step_import(0.003, 2.0, 0));

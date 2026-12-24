@@ -57,6 +57,15 @@ final class PrinterStore {
         UserDefaults.standard.set(name, forKey: Self.selectionKey)
     }
 
+    /// Desktop's Device page belongs to the selected printer preset: picking
+    /// another preset shows its printer, so that a plate goes to the machine
+    /// it was sliced for. A preset without a printer leaves the page alone.
+    func follow(machinePreset: String) {
+        let own = printers.filter { $0.presetNames.contains(machinePreset) }
+        guard let first = own.first, !own.contains(where: { $0.name == selectedName }) else { return }
+        select(first.name)
+    }
+
     func reload(presets engine: EnginePresets) async {
         let result = await BackgroundWork.run(operation: "load physical printers") {
             try engine.physicalPrinters().get()
@@ -98,13 +107,14 @@ final class PrinterStore {
     func setPhase(_ phase: PrinterPhase, for name: String) { phases[name] = phase }
 
     /// Stores a change made on the user's behalf (a plugin's): waits for its
-    /// turn and leaves the shown printer as it is.
+    /// turn. A printer that is new is shown; for a known one the page stays
+    /// where it is.
     @discardableResult
     func update(_ record: Record, presets engine: EnginePresets) async -> Bool {
         while isSaving {
             do { try await Task.sleep(for: .milliseconds(50)) } catch { return false }
         }
-        return await save(record, presets: engine, selecting: selectedName == nil)
+        return await save(record, presets: engine, selecting: selectedName == nil || !printers.contains { $0.name == record.name })
     }
 
     /// Creates or updates `record` (keyed by name). Returns whether the

@@ -156,6 +156,7 @@ final class WorkflowTests: XCTestCase {
         XCTAssertTrue(
             app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'valid values'")).firstMatch
                 .waitForExistence(timeout: 10), "an impossible range was accepted")
+        shot("calibration-refused")
         replaceText(end, with: "0.06")
         app.buttons["calibration.ok"].tap()
         let slice = app.buttons["action.slice"]

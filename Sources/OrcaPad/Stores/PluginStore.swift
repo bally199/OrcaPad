@@ -602,9 +602,17 @@ final class PluginStore {
         let own = environment.printers.printers.filter { $0.presetNames.contains(machine) }
         if let selected = environment.printers.selectedPrinter(machinePreset: machine) {
             if own.contains(where: { $0.name == selected.name }) { return (selected, true) }
-            if environment.printers.selectedName != nil { return (selected, false) }
+            // The page of a plugin's printer stays that plugin's while another
+            // printer preset is in use. Any other printer is not this preset's.
+            if environment.printers.selectedName != nil, !own.isEmpty || Self.hasPluginPage(selected) {
+                return (selected, false)
+            }
         }
         return own.first.map { ($0, true) }
+    }
+
+    private static func hasPluginPage(_ record: PrinterStore.Record) -> Bool {
+        URL(string: record.webUI).map(isLoopback) ?? false
     }
 
     private func presetRecord(type: String, edited: Bool) throws -> [String: Any] {
@@ -647,8 +655,10 @@ final class PluginStore {
             for key in Self.deviceKeys { device[key] = values.removeValue(forKey: key) }
             if !device.isEmpty {
                 let known = current["values"] as? [String: String] ?? [:]
+                let model = known["printer_model"] ?? presets.selection.machine
+                let isTaken = environment.printers.printers.contains { $0.name == model }
                 let base = deviceRecord?.record ?? PrinterStore.Record(
-                    name: known["printer_model"] ?? presets.selection.machine,
+                    name: isTaken ? presets.selection.machine : model,
                     hostType: known["host_type"] ?? "octoprint", url: "", webUI: "", apiKey: "",
                     presetNames: [presets.selection.machine])
                 var address = device["print_host"] ?? base.url

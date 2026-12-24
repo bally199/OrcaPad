@@ -38,13 +38,6 @@ struct CalibrationSheet: View {
                     } else {
                         CalibrationFields(test: test, form: $form, info: info)
                     }
-                    if let problem {
-                        Section {
-                            Label(problem, systemImage: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.orange)
-                                .accessibilityIdentifier("calibration.problem")
-                        }
-                    }
                     Section {
                         if let guide = test.guide {
                             Link(destination: guide) { Label("Wiki Guide", systemImage: "book") }
@@ -54,6 +47,21 @@ struct CalibrationSheet: View {
                     }
                 } else {
                     ProgressView()
+                }
+            }
+            // Above the form: a row in it can be scrolled away or covered by
+            // the keyboard.
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let problem {
+                    Label(problem, systemImage: "exclamationmark.triangle.fill")
+                        .font(.callout)
+                        .foregroundStyle(.orange)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                        .background(DesktopTheme.cardBackground, in: RoundedRectangle(cornerRadius: 10))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                        .accessibilityIdentifier("calibration.problem")
                 }
             }
             .navigationTitle(test.dialogTitle)

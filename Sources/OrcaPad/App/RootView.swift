@@ -220,7 +220,9 @@ struct RootView: View {
             // Its plugin was switched off while its page was shown.
             if case .plugin(let page) = selectedTab, !pages.contains(page) { selectedTab = .device }
         }
-        .onChange(of: environment.presets.selection.machine) { _, name in
+        .onChange(of: environment.presets.selection.machine) { previous, name in
+            // (Not at launch: the page shows what it showed last time.)
+            if !previous.isEmpty { environment.printers.follow(machinePreset: name) }
             environment.plugins.notify("PresetSelected", name: name)
         }
         .onChange(of: environment.printers.selectedName) { _, name in
