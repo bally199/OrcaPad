@@ -230,6 +230,8 @@ final class OrcaCloudStore {
         session = nil
         account = nil
         sync = .idle
+        pending = []
+        uploads = [:]
         accountDidChange(from: previousAccount)
         do {
             try OrcaCloudKeychain.delete()
@@ -244,7 +246,28 @@ final class OrcaCloudStore {
         Task { await self.onAccountChanged?(current) }
     }
 
-    // MARK: Profile sync (download)
+    // MARK: Profile sync
+
+    /// Presets changed here since the last sync, and what happened to the
+    /// ones an upload was tried for.
+    private(set) var pending: [EnginePresets.CloudUpload] = []
+    enum UploadState: Equatable {
+        case working
+        case conflict
+        case deletedInCloud
+        case failed(String)
+    }
+    private(set) var uploads: [String: UploadState] = [:]
+
+    func setPending(_ list: [EnginePresets.CloudUpload], conflicts: [EnginePresets.CloudPullReport.Profile] = []) {
+        pending = list
+        uploads = uploads.filter { id, _ in list.contains { $0.id == id } }
+        for upload in list where conflicts.contains(where: { $0.name == upload.name && $0.type == upload.type }) {
+            uploads[upload.id] = .conflict
+        }
+    }
+
+    func setUpload(_ state: UploadState?, for id: String) { uploads[id] = state }
 
     /// One sync at a time; false when one is already running.
     func beginSync() -> Bool {
@@ -269,15 +292,31 @@ final class OrcaCloudStore {
     }
 
     /// The body of the account's `sync/pull` (its complete profile set).
-    /// An access token the server refuses is refreshed once and the request
-    /// repeated (desktop resolve_unauthorized).
     func pullProfiles() async throws -> String {
+        let client = syncClient
+        return try await authorized { try await client.pull(accessToken: $0) }
+    }
+
+    func push(_ upload: EnginePresets.CloudUpload, force: Bool) async throws -> OrcaCloudPushOutcome {
+        let client = syncClient
+        return try await authorized { try await client.push(upload, force: force, accessToken: $0) }
+    }
+
+    func deleteProfile(id: String) async throws {
+        let client = syncClient
+        try await authorized { try await client.delete(id: id, accessToken: $0) }
+    }
+
+    /// Runs a request with the live access token. One the server refuses is
+    /// refreshed once and the request repeated (desktop resolve_unauthorized).
+    private func authorized<Value: Sendable>(
+        _ request: @Sendable (String) async throws -> Value
+    ) async throws -> Value {
         let token = try await freshAccessToken()
         do {
-            return try await syncClient.pull(accessToken: token)
+            return try await request(token)
         } catch let error as OrcaCloudError where error.isUnauthorized {
-            let renewed = try await refreshSession()
-            return try await syncClient.pull(accessToken: renewed)
+            return try await request(try await refreshSession())
         }
     }
 

@@ -24,6 +24,12 @@ enum OrcaCloudConfig {
     static let logoutPath = "/auth/v1/logout"
     /// Desktop ORCA_SYNC_PULL_PATH: the account's profiles.
     static let syncPullPath = "/api/v1/sync/pull"
+    /// Desktop ORCA_SYNC_PUSH_PATH, _FORCE_PUSH_PATH and _DELETE_PATH.
+    static let syncPushPath = "/api/v1/sync/push"
+    static let syncForcePushPath = "/api/v1/sync/force-push"
+    static let syncDeletePath = "/api/v1/sync/delete"
+    /// Desktop ORCA_SYNC_MAX_PAYLOAD_SIZE.
+    static let maxUploadBytes = 1_048_576
     /// Desktop auth_constants: the browser sign-in returns to
     /// `http://localhost:<port>/callback`; the first free port of three.
     static let loopbackPort: UInt16 = 41172
@@ -48,6 +54,7 @@ enum OrcaCloudError: Error, LocalizedError, Sendable, Equatable {
     case stateMismatch
     case listener(String)
     case notSignedIn
+    case tooLarge
 
     var errorDescription: String? {
         switch self {
@@ -72,6 +79,8 @@ enum OrcaCloudError: Error, LocalizedError, Sendable, Equatable {
             return "could not listen for the browser sign-in: \(message)"
         case .notSignedIn:
             return "not signed in to Orca Cloud"
+        case .tooLarge:
+            return "the preset is larger than the 1 MB Orca Cloud takes"
         }
     }
 

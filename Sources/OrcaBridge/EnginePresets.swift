@@ -1005,12 +1005,18 @@ public final class EnginePresets: @unchecked Sendable {
     /// What one cloud pull did to the device's presets, per profile, as the
     /// engine reports it.
     public struct CloudPullReport: Sendable, Equatable, Decodable {
-        public struct Profile: Sendable, Equatable, Decodable {
+        public struct Profile: Sendable, Hashable, Codable {
             public let name: String
             /// "print" (process), "filament" or "printer".
             public let type: String
             /// Only for skipped profiles: why the engine passed it over.
             public let reason: String?
+
+            public init(name: String, type: String, reason: String?) {
+                self.name = name
+                self.type = type
+                self.reason = reason
+            }
         }
         /// Profiles the account has in the cloud.
         public let received: Int
@@ -1022,30 +1028,115 @@ public final class EnginePresets: @unchecked Sendable {
         /// Deleted in the cloud, so removed from the device.
         public let removed: [Profile]
         public let skipped: [Profile]
+        /// Changed here and in the cloud: left alone until the user says
+        /// which one counts.
+        public let conflicts: [Profile]
         /// Engine error text, empty when there was none.
         public let errors: String
 
         enum CodingKeys: String, CodingKey {
-            case received, added, updated, unchanged, removed, skipped, errors
+            case received, added, updated, unchanged, removed, skipped, conflicts, errors
             case keptLocal = "kept_local"
         }
     }
 
     /// Applies the body of an Orca Cloud `sync/pull` (the account's complete
     /// profile set) as desktop does. Needs an account (`setAccount`). A body
-    /// that is not a pull response is rejected and changes nothing.
-    public func applyCloudPull(json: String) -> Result<CloudPullReport, BridgeError> {
+    /// that is not a pull response is rejected and changes nothing. `take`
+    /// names the conflicts to settle with the cloud's version.
+    public func applyCloudPull(
+        json: String, taking take: [CloudPullReport.Profile] = []
+    ) -> Result<CloudPullReport, BridgeError> {
         let operation = "EnginePresets.applyCloudPull"
+        let list: String
+        do {
+            list = String(decoding: try JSONEncoder().encode(take), as: UTF8.self)
+        } catch {
+            return .failure(.local(
+                .internalInvariant, operation: operation, diagnostic: String(reflecting: error)))
+        }
         lock.lock(); defer { lock.unlock() }
         guard let handle else { return .failure(invalidHandle(operation)) }
         var owned = orca_owned_string()
         if let error = bridgeFailure(operation: operation, call: {
-            json.withCString { orca_presets_apply_cloud_pull(handle, $0, &owned) }
+            json.withCString { body in
+                list.withCString { orca_presets_apply_cloud_pull(handle, body, $0, &owned) }
+            }
         }) {
             orca_owned_string_dispose(&owned)
             return .failure(error)
         }
         return decodeOwnedJSON(&owned, as: CloudPullReport.self, operation: operation)
+    }
+
+    /// A preset made or changed here since the last sync, as the cloud takes
+    /// it (`POST sync/push`).
+    public struct CloudUpload: Sendable, Equatable, Decodable, Identifiable {
+        public let name: String
+        /// "print" (process), "filament" or "printer".
+        public let type: String
+        public let kindValue: Int32
+        public let id: String
+        /// The version this change started from; empty for a new preset.
+        public let originalUpdatedTime: String
+        public let content: [String: String]
+
+        public var kind: PresetKind? { PresetKind(rawValue: kindValue) }
+        public var isNew: Bool { originalUpdatedTime.isEmpty }
+
+        enum CodingKeys: String, CodingKey {
+            case name, type, id, content
+            case kindValue = "kind"
+            case originalUpdatedTime = "original_updated_time"
+        }
+    }
+
+    public func cloudPending() -> Result<[CloudUpload], BridgeError> {
+        let operation = "EnginePresets.cloudPending"
+        lock.lock(); defer { lock.unlock() }
+        guard let handle else { return .failure(invalidHandle(operation)) }
+        var owned = orca_owned_string()
+        if let error = bridgeFailure(operation: operation, call: {
+            orca_presets_cloud_pending(handle, &owned)
+        }) {
+            orca_owned_string_dispose(&owned)
+            return .failure(error)
+        }
+        return decodeOwnedJSON(&owned, as: [CloudUpload].self, operation: operation)
+    }
+
+    /// The cloud took `name`; `updatedTime` is what it answered.
+    public func cloudPushed(
+        kind: PresetKind, name: String, id: String, updatedTime: Int64
+    ) -> Result<Void, BridgeError> {
+        let operation = "EnginePresets.cloudPushed"
+        lock.lock(); defer { lock.unlock() }
+        guard let handle else { return .failure(invalidHandle(operation)) }
+        if let error = bridgeFailure(operation: operation, call: {
+            name.withCString { namePointer in
+                id.withCString {
+                    orca_presets_cloud_pushed(handle, kind.rawValue, namePointer, $0, updatedTime)
+                }
+            }
+        }) {
+            return .failure(error)
+        }
+        return .success(())
+    }
+
+    /// The cloud's id of a user preset; empty when it is only here.
+    public func cloudID(kind: PresetKind, name: String) -> Result<String, BridgeError> {
+        let operation = "EnginePresets.cloudID"
+        lock.lock(); defer { lock.unlock() }
+        guard let handle else { return .failure(invalidHandle(operation)) }
+        var owned = orca_owned_string()
+        if let error = bridgeFailure(operation: operation, call: {
+            name.withCString { orca_presets_cloud_id(handle, kind.rawValue, $0, &owned) }
+        }) {
+            orca_owned_string_dispose(&owned)
+            return .failure(error)
+        }
+        return consumeBridgeString(&owned, operation: operation)
     }
 
     /// What desktop would upload for the user preset `name`: the content of

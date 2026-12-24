@@ -1082,20 +1082,42 @@ orca_result orca_presets_account(orca_presets *presets,
 /// device copy that is newer is kept and marked for upload; and a preset
 /// that was synced before but is no longer in the set is removed from the
 /// device, because it was deleted in the cloud — unless it is waiting to be
-/// uploaded. Presets made on the device and never synced are not touched. Requires an account (orca_presets_set_account), else
+/// uploaded. Presets made on the device and never synced are not touched.
+/// A preset changed here AND in the cloud since they last agreed is a
+/// conflict (ABI v45): it stays as it is on the device and is reported,
+/// unless `take_json` — null, or an array of { "name", "type" } — says to
+/// take the cloud's version of it. Requires an account (orca_presets_set_account), else
 /// INVALID_CONFIGURATION. A body that is not a pull response (no "upserts"
 /// list) is INVALID_ARGUMENT and changes nothing — never pass an error body
 /// or a partial answer. The outcome is a caller-owned JSON object:
 /// { "received": n, "added": [{name,type}], "updated": [{name,type}],
 ///   "unchanged": n, "kept_local": [{name,type}], "removed": [{name,type}],
 ///   "skipped": [{name,type,reason}], "errors": "engine text or empty",
-///   "next_cursor": n } — type is "print", "filament" or "printer";
+///   "conflicts": [{name,type}], "next_cursor": n } — type is "print", "filament" or "printer";
 /// `skipped` are profiles the engine passed over, with why (most often a
 /// parent preset this device does not have). Re-read the listings and the
 /// selection afterwards.
 orca_result orca_presets_apply_cloud_pull(orca_presets *presets,
                                           const char *pull_json,
+                                          const char *take_json,
                                           orca_owned_string *out_json);
+/// Upload side (ABI v45). The account's user presets that were made or
+/// changed here since the last sync, as a JSON array of { "name", "type",
+/// "kind", "id", "original_updated_time", "content" }: the body of
+/// POST /api/v1/sync/push is { id, name, content, original_updated_time },
+/// without the last one when it is "" (a preset the cloud does not have).
+/// A new preset's id is desktop's (derived from account and name), so an
+/// upload repeated after a lost answer finds itself again.
+orca_result orca_presets_cloud_pending(orca_presets *presets,
+                                       orca_owned_string *out_json);
+/// The cloud accepted preset `name`: remember the id and time it answered.
+orca_result orca_presets_cloud_pushed(orca_presets *presets, int32_t kind,
+                                      const char *name, const char *cloud_id,
+                                      int64_t updated_time);
+/// The cloud's id of a user preset; empty when the cloud does not have it.
+orca_result orca_presets_cloud_id(orca_presets *presets, int32_t kind,
+                                  const char *name,
+                                  orca_owned_string *out_id);
 /// What desktop uploads for the user preset `name` of `kind` (ABI v44;
 /// GUI_App::sync_preset + OrcaCloudServiceAgent::put_setting): a caller-owned
 /// JSON object { "name", "type", "version", ["base_id"], and each setting

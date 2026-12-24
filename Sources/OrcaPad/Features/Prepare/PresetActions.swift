@@ -13,6 +13,8 @@ struct PresetActionsMenu: View {
     @Environment(AppEnvironment.self) private var environment
     @State private var savePresented = false
     @State private var deleteConfirmation = false
+    /// The preset's id in Orca Cloud, "" when it is only here.
+    @State private var deleteCloudID = ""
     /// Create Preset wizards (prepare create-wizards, ABI v41).
     @State private var createPresented = false
     /// Desktop filament-bar "Merge with…" (prepare.multi-filament).
@@ -47,7 +49,11 @@ struct PresetActionsMenu: View {
             if presets.origin(of: kind) == .user {
                 Divider()
                 Button(role: .destructive) {
-                    deleteConfirmation = true
+                    let name = currentName
+                    Task {
+                        deleteCloudID = await presets.cloudID(kind: kind, name: name)
+                        deleteConfirmation = true
+                    }
                 } label: {
                     Label("Delete preset", systemImage: "trash")
                 }
@@ -97,12 +103,25 @@ struct PresetActionsMenu: View {
             isPresented: $deleteConfirmation,
             titleVisibility: .visible
         ) {
-            Button("Delete", role: .destructive) {
-                let name = currentName
-                Task { await presets.deleteUserPreset(kind: kind, name: name) }
+            let name = currentName
+            if deleteCloudID.isEmpty {
+                Button("Delete", role: .destructive) {
+                    Task { await environment.deletePreset(kind: kind, name: name, cloudID: "") }
+                }
+            } else {
+                let id = deleteCloudID
+                Button("Delete here and in Orca Cloud", role: .destructive) {
+                    Task { await environment.deletePreset(kind: kind, name: name, cloudID: id) }
+                }
+                Button("Delete on this device only", role: .destructive) {
+                    Task { await environment.deletePreset(kind: kind, name: name, cloudID: "") }
+                }
             }
         } message: {
-            Text("The user preset file is removed. This cannot be undone.")
+            Text(
+                deleteCloudID.isEmpty
+                    ? "The user preset file is removed. This cannot be undone."
+                    : "This cannot be undone. A preset deleted on this device only comes back with the next sync.")
         }
     }
 }

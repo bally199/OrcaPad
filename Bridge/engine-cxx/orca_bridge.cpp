@@ -134,6 +134,9 @@ void orca_result_dispose(orca_result *result) {
 #include "libslic3r/PresetCacheFormat.hpp"
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/filesystem.hpp>
+#include <boost/uuid/name_generator_sha1.hpp>
+#include <boost/uuid/string_generator.hpp>
+#include <boost/uuid/uuid_io.hpp>
 #include "libslic3r/Geometry/ConvexHull.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/Print.hpp"
@@ -1192,8 +1195,115 @@ orca_result orca_presets_cloud_payload(orca_presets *presets, int32_t kind,
     });
 }
 
+/// OrcaCloudServiceAgent::generate_uuid_for_setting_id
+static std::string orcapad_cloud_id(const std::string &name, const std::string &account) {
+    static const boost::uuids::uuid space =
+        boost::uuids::string_generator()("f47ac10b-58cc-4372-a567-0e02b2c3d479");
+    boost::uuids::name_generator_sha1 generate(space);
+    return boost::uuids::to_string(generate(account.empty() ? name : account + "/" + name));
+}
+
+orca_result orca_presets_cloud_pending(orca_presets *presets,
+                                       orca_owned_string *out_json) {
+    constexpr const char *operation = "orca_presets_cloud_pending";
+    if (out_json) *out_json = orcapad_empty_string();
+    if (!presets)
+        return orcapad_fail(ORCA_STATUS_INVALID_HANDLE, operation,
+                            "presets handle is null");
+    if (!out_json)
+        return orcapad_fail(ORCA_STATUS_INVALID_ARGUMENT, operation,
+                            "output pointer is null");
+    return orcapad_guard(operation, [&]() -> orca_result {
+        const std::string account = presets->app_config.get("preset_folder");
+        if (account.empty())
+            return orcapad_fail(ORCA_STATUS_INVALID_CONFIGURATION, operation,
+                                "no account is set for this preset session");
+        nlohmann::json out = nlohmann::json::array();
+        for (int32_t kind = 0; kind < 3; ++kind) {
+            for (Slic3r::Preset &preset : presets->collection(kind)) {
+                // PresetCollection::get_user_presets
+                if (!preset.is_user() || (preset.base_id.empty() && !preset.inherits().empty()) ||
+                    (!preset.setting_id.empty() && preset.sync_info.empty()))
+                    continue;
+                std::map<std::string, std::string> values;
+                if (presets->bundle->get_differed_values_to_update(preset, values) != 0) continue;
+                const bool known = !preset.setting_id.empty() && preset.sync_info != "create";
+                nlohmann::json content = nlohmann::json::object();
+                content[BBL_JSON_KEY_NAME] = preset.name;
+                for (const auto &pair : values)
+                    if (pair.first != ORCA_JSON_KEY_UPDATE_TIME) content[pair.first] = pair.second;
+                out.push_back({
+                    {"name", preset.name},
+                    {"type", values[BBL_JSON_KEY_TYPE]},
+                    {"kind", kind},
+                    {"id", known ? preset.setting_id : orcapad_cloud_id(preset.name, account)},
+                    {"original_updated_time", known ? std::to_string(preset.updated_time) : std::string()},
+                    {"content", content}});
+            }
+        }
+        if (!orcapad_copy_string(out.dump().c_str(), out_json))
+            return orcapad_fail(ORCA_STATUS_OUT_OF_MEMORY, operation,
+                                "could not allocate the list of changed presets");
+        return orcapad_ok();
+    });
+}
+
+orca_result orca_presets_cloud_pushed(orca_presets *presets, int32_t kind,
+                                      const char *name, const char *cloud_id,
+                                      int64_t updated_time) {
+    constexpr const char *operation = "orca_presets_cloud_pushed";
+    if (!presets)
+        return orcapad_fail(ORCA_STATUS_INVALID_HANDLE, operation,
+                            "presets handle is null");
+    if (!orcapad_valid_preset_kind(kind) || !name || !name[0] || !cloud_id || !cloud_id[0] ||
+        updated_time <= 0)
+        return orcapad_fail(ORCA_STATUS_INVALID_ARGUMENT, operation,
+                            "preset kind, name, cloud id or time is missing");
+    return orcapad_guard(operation, [&]() -> orca_result {
+        const std::string account = presets->app_config.get("preset_folder");
+        if (account.empty())
+            return orcapad_fail(ORCA_STATUS_INVALID_CONFIGURATION, operation,
+                                "no account is set for this preset session");
+        Slic3r::PresetCollection &collection = presets->collection(kind);
+        const Slic3r::Preset *preset = collection.find_preset(name, false, true);
+        if (!preset || preset->name != name || !preset->is_user())
+            return orcapad_fail(ORCA_STATUS_NOT_FOUND, operation,
+                                "no user preset has that name");
+        collection.set_sync_info_and_save(name, cloud_id, "", updated_time, account);
+        return orcapad_ok();
+    });
+}
+
+orca_result orca_presets_cloud_id(orca_presets *presets, int32_t kind,
+                                  const char *name,
+                                  orca_owned_string *out_id) {
+    constexpr const char *operation = "orca_presets_cloud_id";
+    if (out_id) *out_id = orcapad_empty_string();
+    if (!presets)
+        return orcapad_fail(ORCA_STATUS_INVALID_HANDLE, operation,
+                            "presets handle is null");
+    if (!orcapad_valid_preset_kind(kind) || !name || !name[0] || !out_id)
+        return orcapad_fail(ORCA_STATUS_INVALID_ARGUMENT, operation,
+                            "preset kind or name is missing, or output pointer is null");
+    return orcapad_guard(operation, [&]() -> orca_result {
+        const Slic3r::Preset *preset =
+            presets->collection(kind).find_preset(name, false, true);
+        if (!preset || preset->name != name || !preset->is_user())
+            return orcapad_fail(ORCA_STATUS_NOT_FOUND, operation,
+                                "no user preset has that name");
+        const bool synced = !presets->app_config.get("preset_folder").empty() &&
+                            preset->sync_info != "create" &&
+                            preset->setting_id.find('-') != std::string::npos;
+        if (!orcapad_copy_string(synced ? preset->setting_id.c_str() : "", out_id))
+            return orcapad_fail(ORCA_STATUS_OUT_OF_MEMORY, operation,
+                                "could not allocate the id");
+        return orcapad_ok();
+    });
+}
+
 orca_result orca_presets_apply_cloud_pull(orca_presets *presets,
                                           const char *pull_json,
+                                          const char *take_json,
                                           orca_owned_string *out_json) {
     constexpr const char *operation = "orca_presets_apply_cloud_pull";
     if (out_json) *out_json = orcapad_empty_string();
@@ -1227,9 +1337,24 @@ orca_result orca_presets_apply_cloud_pull(orca_presets *presets,
             return orcapad_fail(ORCA_STATUS_INVALID_ARGUMENT, operation,
                                 "pull response has no upserts list");
 
+        // Conflicts the user settled in favour of the cloud.
+        std::set<std::pair<std::string, std::string>> take;
+        if (take_json && take_json[0]) {
+            const nlohmann::json list =
+                nlohmann::json::parse(take_json, nullptr, /*allow_exceptions=*/false);
+            if (!list.is_array())
+                return orcapad_fail(ORCA_STATUS_INVALID_ARGUMENT, operation,
+                                    "the presets to take are not a JSON array");
+            for (const nlohmann::json &item : list)
+                if (item.is_object())
+                    take.insert({orcapad_json_string(item, "type"), orcapad_json_string(item, "name")});
+        }
+
         struct Pulled {
             std::string name, id, type, inherits, problem;
             long long updated_time = 0;
+            /// Waiting to be uploaded: not shown to the engine.
+            bool held = false, conflict = false;
         };
         std::vector<Pulled> pulled;
         // OrcaCloudServiceAgent::get_user_presets: each profile becomes the
@@ -1275,6 +1400,26 @@ orca_result orca_presets_apply_cloud_pull(orca_presets *presets,
             entry.id = values[BBL_JSON_KEY_SETTING_ID];
             entry.updated_time =
                 std::atoll(values[ORCA_JSON_KEY_UPDATE_TIME].c_str());
+            // Changed here since the last sync? The engine would drop either
+            // the change (newer in the cloud) or the note that it has to be
+            // uploaded (same age), so such a preset is not shown to it. One
+            // that is waiting is never removed for being absent from the set.
+            Slic3r::PresetCollection *local_collection =
+                orcapad_collection_for_iot_type(bundle, entry.type);
+            Slic3r::Preset *local = local_collection
+                ? local_collection->find_preset(entry.name, false, true) : nullptr;
+            if (local && local->name == entry.name && local->is_user() &&
+                (local->sync_info == "update" || local->sync_info == "create" ||
+                 local->sync_info == "hold" || local->setting_id.empty())) {
+                entry.conflict = entry.updated_time > local->updated_time;
+                if (!entry.conflict || take.count({entry.type, entry.name}) == 0) {
+                    if (local->sync_info.empty()) local->sync_info = "create";
+                    entry.held = true;
+                    pulled.push_back(std::move(entry));
+                    continue;
+                }
+                entry.conflict = false;
+            }
             user_presets[entry.name] = std::move(values);
             pulled.push_back(std::move(entry));
         }
@@ -1340,11 +1485,16 @@ orca_result orca_presets_apply_cloud_pull(orca_presets *presets,
         nlohmann::json kept_local = nlohmann::json::array();
         nlohmann::json skipped = nlohmann::json::array();
         nlohmann::json removed = nlohmann::json::array();
+        nlohmann::json conflicts = nlohmann::json::array();
         size_t unchanged = 0;
         std::set<std::pair<std::string, std::string>> present;
         for (const Pulled &entry : pulled) {
             const nlohmann::json described = {{"name", entry.name},
                                               {"type", entry.type}};
+            if (entry.held) {
+                (entry.conflict ? conflicts : kept_local).push_back(described);
+                continue;
+            }
             Slic3r::PresetCollection *collection =
                 orcapad_collection_for_iot_type(bundle, entry.type);
             // The stored preset, not the working copy of a selected one.
@@ -1406,6 +1556,7 @@ orca_result orca_presets_apply_cloud_pull(orca_presets *presets,
             {"updated", updated},
             {"unchanged", unchanged},
             {"kept_local", kept_local},
+            {"conflicts", conflicts},
             {"removed", removed},
             {"skipped", skipped},
             {"errors", engine_errors},

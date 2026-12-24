@@ -27,6 +27,7 @@ struct HomeView: View {
     @State private var importPresented = false
     @State private var recentProjects: [URL] = []
     @State private var cloudLoginPresented = false
+    @State private var cloudUploadsPresented = false
 
     private static let projectTypes: [UTType] =
         [UTType(filenameExtension: "3mf", conformingTo: .data)].compactMap { $0 }
@@ -125,7 +126,20 @@ struct HomeView: View {
                     .buttonStyle(.bordered)
                     .disabled(cloud.isWorking || cloud.sync == .working)
                 }
-                Text("Your account's presets are downloaded to this device. Changes made here are not uploaded yet. Presets made while signed out are hidden while you are signed in, as on desktop.")
+                if !cloud.pending.isEmpty {
+                    Button {
+                        cloudUploadsPresented = true
+                    } label: {
+                        Label(
+                            cloud.pending.count == 1
+                                ? "1 preset changed here…" : "\(cloud.pending.count) presets changed here…",
+                            systemImage: "icloud.and.arrow.up")
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(DesktopTheme.accent)
+                    .accessibilityIdentifier("cloud.uploads")
+                }
+                Text("Your account's presets are downloaded to this device. Presets you change here are uploaded when you say so. Presets made while signed out are hidden while you are signed in, as on desktop.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -151,6 +165,13 @@ struct HomeView: View {
         .background(DesktopTheme.cardBackground, in: RoundedRectangle(cornerRadius: 10))
         .sheet(isPresented: $cloudLoginPresented) {
             OrcaCloudLoginSheet()
+        }
+        .sheet(isPresented: $cloudUploadsPresented) {
+            CloudUploadsSheet()
+        }
+        // Presets are saved on another page.
+        .task(id: isActive) {
+            if isActive { await environment.refreshCloudPending() }
         }
     }
 

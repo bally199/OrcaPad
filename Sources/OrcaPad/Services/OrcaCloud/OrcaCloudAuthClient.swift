@@ -139,6 +139,21 @@ struct OrcaCloudAuthClient: Sendable {
 /// the service's error bodies become `OrcaCloudError`.
 enum OrcaCloudHTTP {
     static func send(_ request: URLRequest, with urlSession: URLSession) async throws -> Data {
+        let (status, data) = try await exchange(request, with: urlSession)
+        guard (200..<300).contains(status) else { throw failure(status: status, data: data) }
+        return data
+    }
+
+    static func failure(status: Int, data: Data) -> OrcaCloudError {
+        let (code, message) = errorDetail(data)
+        return .http(status: status, code: code, message: message)
+    }
+
+    /// The answer whatever its status, for calls where a refusal says more
+    /// than that.
+    static func exchange(
+        _ request: URLRequest, with urlSession: URLSession
+    ) async throws -> (status: Int, data: Data) {
         let data: Data
         let response: URLResponse
         do {
@@ -149,11 +164,7 @@ enum OrcaCloudHTTP {
         guard let http = response as? HTTPURLResponse else {
             throw OrcaCloudError.malformedResponse("the answer is not HTTP")
         }
-        guard (200..<300).contains(http.statusCode) else {
-            let (code, message) = errorDetail(data)
-            throw OrcaCloudError.http(status: http.statusCode, code: code, message: message)
-        }
-        return data
+        return (http.statusCode, data)
     }
 
     /// GoTrue error bodies: `{error_code, msg}` or `{error, error_description}`.

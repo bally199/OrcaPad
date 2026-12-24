@@ -260,7 +260,8 @@ engine_sources() {
 
     # STEP import, over OpenCASCADE (Bridge/tools/fetch-occt.sh; its headers
     # are on both builds' include paths because Model.hpp needs them).
-    printf 'cxx\t%s\n' "$SRC/libslic3r/Format/STEP.cpp"
+    # It times itself with boost::chrono, taken header-only.
+    printf 'cxx\t%s\t-DBOOST_CHRONO_HEADER_ONLY\n' "$SRC/libslic3r/Format/STEP.cpp"
 
     # boost::iostreams' compiled bit that DRC.cpp maps files with.
     printf 'cxx\t%s\t-DBOOST_IOSTREAMS_SOURCE -DBOOST_IOSTREAMS_NO_LIB\n' \

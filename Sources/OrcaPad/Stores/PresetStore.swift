@@ -490,7 +490,9 @@ final class PresetStore {
 
     /// Applies an Orca Cloud pull (the account's complete profile set) as
     /// desktop does and refreshes every listing.
-    func applyCloudPull(_ body: String) async -> Result<EnginePresets.CloudPullReport, AppFailure> {
+    func applyCloudPull(
+        _ body: String, taking take: [EnginePresets.CloudPullReport.Profile] = []
+    ) async -> Result<EnginePresets.CloudPullReport, AppFailure> {
         if let blocked = cloudBlockReason() {
             return .failure(.invariant(operation: "sync presets", diagnostic: blocked))
         }
@@ -501,12 +503,49 @@ final class PresetStore {
         isSelecting = true
         defer { isSelecting = false }
         let result = await BackgroundWork.run(operation: "sync presets") {
-            try engine.applyCloudPull(json: body).get()
+            try engine.applyCloudPull(json: body, taking: take).get()
         }
         if case .success = result {
             _ = await refreshFromEngine()
         }
         return result
+    }
+
+    /// Presets made or changed here since the last sync; empty when signed
+    /// out or while the engine is taken.
+    func cloudPending() async -> [EnginePresets.CloudUpload] {
+        guard cloudBlockReason() == nil, let engine, !accountID.isEmpty else { return [] }
+        let result = await BackgroundWork.run(operation: "list changed presets") {
+            try engine.cloudPending().get()
+        }
+        switch result {
+        case .success(let list):
+            return list
+        case .failure(let failure):
+            status.report(.presets, failure: failure)
+            return []
+        }
+    }
+
+    /// Records what the cloud answered to an upload; nil when it worked.
+    func cloudPushed(_ upload: EnginePresets.CloudUpload, updatedTime: Int64) async -> String? {
+        guard let engine, let kind = upload.kind else { return "the presets are not available" }
+        let result = await BackgroundWork.run(operation: "record the upload") {
+            try engine.cloudPushed(
+                kind: kind, name: upload.name, id: upload.id, updatedTime: updatedTime).get()
+        }
+        if case .failure(let failure) = result { return failure.localizedDescription }
+        return nil
+    }
+
+    /// The cloud's id of a user preset, "" when it is only on this device.
+    func cloudID(kind: PresetKind, name: String) async -> String {
+        guard cloudBlockReason() == nil, let engine, !accountID.isEmpty else { return "" }
+        let result = await BackgroundWork.run(operation: "read preset id") {
+            try engine.cloudID(kind: kind, name: name).get()
+        }
+        if case .success(let id) = result { return id }
+        return ""
     }
 
     /// What the calibration dialogs show about the current presets.
