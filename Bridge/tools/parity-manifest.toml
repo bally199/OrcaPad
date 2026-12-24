@@ -30,9 +30,8 @@ title = "OrcaPad \u2194 OrcaSlicer desktop parity"
 intro = """
 Remaining work is ordered by the user's 2026-10-07 sequence: Device printer
 web UI, then plate/object editing, prepare/presets/settings, Files
-integration, and preview. Deferred by the user (2026-10-07): STEP/SVG import,
-Draco, the calibration menu and mesh boolean; AGENTS.md defers the painting
-tools until the core loop ships.
+integration, and preview. What the user had deferred on 2026-10-07 (STEP,
+Draco, the calibration menu, mesh boolean, plugins) is in since 2026-12-24.
 """
 
 # =========================================================================
@@ -53,10 +52,12 @@ note = "STEP/SVG/DRC are plate.import-cad"
 id = "plate.import-cad"
 area = "plate"
 title = "STEP / SVG / Draco import"
-status = "deferred"
+status = "partial"
+evidence = ['abi:orca_engine_set_step_import', 'bridge:Model::read_from_step', 'client:struct StepImportSheet', 'resource:calib/vfa/vfa.drc', 'tests:test_step_and_drc']
+gap = "SVG as a model file (SVG has its own command, plate.svg); the live triangle count in the STEP dialog"
+work = "UI"
+note = "OpenCASCADE 8.0.1 (OrcaSlicer pin and patch) and Draco 1.5.7 are in the closure. One STEP dialog per import, answers remembered."
 desktop = ["pref:STEP importing: Split into multiple objects", "pref:STEP importing: angle deflection", "pref:STEP importing: linear deflection", "format:FT_STEP", "format:FT_SVG", "format:FT_DRC", "pref:Show options when importing STEP file"]
-work = "Closure"
-reason = "deferred by user 2026-10-07: STEP/SVG need OpenCASCADE, DRC needs draco in the closure"
 
 [[feature]]
 id = "plate.delete"
@@ -483,19 +484,21 @@ note = "ABI v41: ModelObject::layer_height_profile through the Bridge (read/repl
 id = "plate.mesh-boolean"
 area = "plate"
 title = "Mesh boolean"
-status = "deferred"
+status = "done"
+evidence = ['abi:orca_plater_volume_boolean', 'client:struct MeshBooleanSheet', 'tests:test_align_boolean_repair']
+work = "UI"
+note = "Parts are chosen from lists instead of by clicking them; mcut does the work, as on desktop."
 desktop = ["gizmo:MeshBoolean", "context:Mesh boolean"]
-work = "Closure"
-reason = "deferred by user 2026-10-07 (CGAL PMP / mcut closure)"
 
 [[feature]]
 id = "plate.fix-model"
 area = "plate"
 title = "Fix model (mesh repair)"
-status = "deferred"
+status = "done"
+evidence = ['abi:orca_plater_object_repair', 'client:Fix Model']
+work = "UI"
+note = "ModelVolume::repair for every part; the dialog says what was fixed."
 desktop = ["context:Fix All", "context:Fix All Plates", "context:Fix Model"]
-work = "Closure"
-reason = "uses the CGAL repair closure deferred with mesh boolean (user, 2026-10-07)"
 
 [[feature]]
 id = "plate.paint-supports"
@@ -918,15 +921,13 @@ id = "prepare.preset-sync"
 area = "prepare"
 title = "OrcaCloud preset sync"
 status = "partial"
+evidence = ['abi:orca_presets_apply_cloud_pull', 'abi:orca_presets_cloud_pending', 'abi:orca_presets_cloud_pushed', 'client:struct CloudUploadsSheet', 'tests:test_cloud_sync']
+gap = "shared bundles; automatic upload (deliberate: the user starts every upload)"
+work = "Client-reimpl"
+note = "Download as desktop applies it; upload one preset at a time with the version it started from, so a preset changed on both sides is asked about and never overwritten. Deleting in the cloud is a choice of the delete dialog."
 desktop = ["menu:Sync Presets", "pref:Auto sync user presets (Printer/Filament/Process)", "pref:Preferences sync",
            "pref:Preset sync", "pref:User sync", "dialog:OAuthDialog"]
-evidence = ["abi:orca_presets_apply_cloud_pull", "abi:orca_presets_set_account",
-            "abi:orca_presets_new_for_account", 'client:func syncCloudPresets\(',
-            'client:func pullProfiles\(']
-work = "Client-reimpl"
 priority = 130
-gap = "DOWNLOAD only: sign-in, the per-account preset folder and a full pull applied through the engine's own load_user_presets are done (after sign-in, at launch and from Home > Sync now); uploading presets made or edited on the device, cloud deletes, the periodic background sync, the conflict dialog, the offer to move signed-out presets into a new account, and the sync preferences are not implemented"
-note = "ABI v44. The pull body goes to the engine unchanged and is applied as desktop applies it (get_user_presets -> load_user_presets -> save_user_presets); orca_presets_cloud_payload already returns the upload content for the push side"
 
 [[feature]]
 id = "prepare.profile-updates"
@@ -1287,7 +1288,11 @@ note = "upload (session token, pasted OR from the login flow) + browser login-to
 id = "device.calibration"
 area = "device"
 title = "Calibration menu (temperature, flow, PA, retraction, max flow, VFA, cornering, input shaping)"
-status = "deferred"
+status = "partial"
+evidence = ['abi:orca_plater_run_calibration', 'abi:orca_presets_calibration_info', 'client:struct CalibrationSheet', 'tests:test_calibration']
+gap = "tests for belt printers; the history of Bambu automatic calibrations"
+work = "UI"
+note = "Every test of the menu with desktop's dialogs, defaults and limits; Bridge/engine-cxx/orca_calibration.cpp is desktop's code without its windows. The pressure advance pattern stays on one plate."
 desktop = ["menu:Temperature", "menu:Flow ratio", "menu:Pressure advance", "menu:Retraction", "menu:Max flowrate",
            "menu:VFA", "menu:Cornering", "menu:Input Shaping", "menu:Input Shaping Frequency",
            "menu:Input Shaping Damping/zeta factor", "menu:Calibration Guide", "dialog:CalibrationDialog",
@@ -1296,14 +1301,16 @@ desktop = ["menu:Temperature", "menu:Flow ratio", "menu:Pressure advance", "menu
            "dialog:Input_Shaping_Freq_Test_Dlg", "dialog:Input_Shaping_Damp_Test_Dlg",
            "dialog:FlowRateCalibrationDialog", "dialog:HistoryWindow", "dialog:EditCalibrationHistoryDialog",
            "dialog:NewCalibrationHistoryDialog"]
-work = "Closure + UI"
-reason = "deferred by user 2026-10-07: calibration models are .drc, so draco must enter the closure first"
 
 [[feature]]
 id = "device.bambu"
 area = "device"
 title = "Bambu cloud / LAN monitor, AMS, device management"
-status = "na"
+status = "partial"
+evidence = ['client:struct BambuPrinterView', 'client:struct BambuSendSheet', 'resource:Plugins/bambu_lan.py']
+gap = "Bambu cloud (closed plug-in), camera, files on the printer, axis and fan controls, AMS settings, discovery"
+work = "Client-reimpl"
+note = "LAN mode only: status, pause/resume/stop, AMS trays, upload and start of a sliced plate with filament mapping. Tested against a simulated printer (Bridge/tools/plugin-host/test_bambu.py)."
 desktop = ["dialog:AMSDryCtrWin", "dialog:AMSMaterialsSetting", "dialog:AMSSetting", "dialog:AmsReplaceMaterialDialog",
            "dialog:BindMachineDialog", "dialog:UnBindMachineDialog", "dialog:PingCodeBindDialog",
            "dialog:ConnectPrinterDialog", "dialog:InputIpAddressDialog", "dialog:DeviceErrorDialog",
@@ -1319,7 +1326,6 @@ desktop = ["dialog:AMSDryCtrWin", "dialog:AMSMaterialsSetting", "dialog:AMSSetti
            "pref:Enable SSL(FTP)", "pref:Enable SSL(MQTT)", "pref:Skip AMS blacklist check", "pref:Login region",
            "pref:Hide login side panel", "pref:Use encrypted file for token storage", "pref:Multi device management",
            "pref:Filament sync mode", "pref:Allow Abnormal Storage", "pref:Stealth mode"]
-reason = "proprietary Bambu network plug-in and cloud services"
 
 # =========================================================================
 # Files / projects / app integration
@@ -1388,11 +1394,12 @@ note = "ABI v33 per-object binary STL (merged parts, re-import contract test) + 
 id = "files.export-drc"
 area = "files"
 title = "Export objects as Draco"
-status = "deferred"
+status = "done"
+evidence = ['client:func exportDRC', 'bridge:store_drc', 'tests:step-all\.drc']
+work = "UI"
+note = "Lossless, as desktop's default; no bit-depth question."
 desktop = ["menu:Export all objects as one DRC", "menu:Export all objects as DRCs", "context:Export as one DRC",
            "context:Export as DRCs", "pref:Quality level for Draco export"]
-work = "Closure"
-reason = "deferred by user 2026-10-07 (draco)"
 
 [[feature]]
 id = "files.import-zip"
@@ -1469,12 +1476,11 @@ note = "Preferences screen (gear in the Prepare pill + About): every row binds a
 id = "app.appearance"
 area = "app"
 title = "Light / dark appearance"
-status = "partial"
-desktop = ["pref:Enable dark Mode"]
-evidence = ['client:preferredColorScheme\(\.dark\)']
-gap = "dark only"
+status = "done"
+evidence = ['client:enum AppTheme', 'client:struct BedPalette']
 work = "UI"
-priority = 405
+note = "Preferences > Theme: dark, light or automatic."
+desktop = ["pref:Enable dark Mode"]
 
 [[feature]]
 id = "app.localization"
@@ -1619,10 +1625,11 @@ note = "launch prompt with desktop's wording and File > Migrate Filament Presets
 id = "plate.align-distribute"
 area = "plate"
 title = "Align / distribute objects"
-status = "missing"
+status = "done"
+evidence = ['abi:orca_plater_align', 'client:Align/Distribute']
+work = "UI"
+note = "The twelve entries of the context menu, for instances or for the parts of one."
 desktop = ["context:Align/Distribute", "context:{item.label}@append_menu_item_align_distribute"]
-work = "Bridge+UI"
-priority = 60
 
 [[feature]]
 id = "plate.precise-seam"
@@ -1667,10 +1674,12 @@ reason = "AGENTS.md: CAD editing stays deferred"
 id = "app.plugins"
 area = "app"
 title = "Plugins (Python plugin pages and picker)"
-status = "deferred"
+status = "partial"
+evidence = ['resource:Plugins/orcapad_host.py', 'client:final class PluginStore', 'client:struct PluginsSheet']
+gap = "slicing-pipeline and G-code plugins; the plugin catalogue of Orca Cloud"
+work = "Client-reimpl"
+note = "CPython 3.13 inside the app; script, page and printer-page capabilities, windows, notifications, storage and per-plugin permissions. Installed from a file or a project link."
 desktop = ["dialog:PluginPickerDialog", "menu:Plugins", "pref:Visible plugin pages"]
-work = "Closure+Bridge+UI"
-reason = "the desktop plugin runtime (Python) is not part of the engine closure"
 
 [[feature]]
 id = "device.host-ultimaker"

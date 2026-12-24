@@ -98,11 +98,13 @@ enum BambuLan {
         let presets: [String]
     }
 
-    private static let query: [String: Any] = [
-        kSecClass as String: kSecClassGenericPassword,
-        kSecAttrService as String: "ie.duz.OrcaPad.bambu-lan",
-        kSecAttrAccount as String: "printers",
-    ]
+    private static var query: [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "ie.duz.OrcaPad.bambu-lan",
+            kSecAttrAccount as String: "printers",
+        ]
+    }
 
     /// Kept in the Keychain, because an access code opens the printer.
     static func load() throws -> [EnginePresets.PhysicalPrinterRecord] {

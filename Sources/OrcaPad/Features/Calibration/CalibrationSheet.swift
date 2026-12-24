@@ -156,7 +156,7 @@ extension AppEnvironment {
             if !notes.isEmpty { status.report(.document, notes.joined(separator: "\n")) }
             return nil
         case .failure(let failure):
-            return failure.localizedDescription
+            return failure.plainText
         }
     }
 }

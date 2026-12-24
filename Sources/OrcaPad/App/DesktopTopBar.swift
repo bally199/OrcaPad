@@ -32,7 +32,7 @@ struct DesktopTopBar<Leading: View>: View {
         }
         .padding(.horizontal, sizeClass == .regular ? 8 : 4)
         .frame(maxWidth: .infinity)
-        .background(DesktopTheme.topBarBackground)
+        .background(DesktopTheme.topBarBackground, ignoresSafeAreaEdges: [])
         // The status bar's text follows the theme, so its strip does too.
         .background(DesktopTheme.barBackground.ignoresSafeArea(edges: .top))
         .overlay(alignment: .bottom) {

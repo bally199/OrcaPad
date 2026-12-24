@@ -843,13 +843,13 @@ final class DocumentStore {
     func startCalibration(
         parameters: String, title: String, presets: EnginePresets, bed: PrintVolume?
     ) async -> Result<[String], AppFailure> {
-        await replaceDocument(bed: bed, operation: title) { plater in
+        await replaceDocument(bed: bed, operation: title, reportsFailure: false) { plater in
             try plater.runCalibration(parameters: parameters, presets: presets)
         }
     }
 
     private func replaceDocument(
-        bed: PrintVolume?, operation: String,
+        bed: PrintVolume?, operation: String, reportsFailure: Bool = true,
         fill: @escaping @Sendable (EnginePlater) throws -> ([String], SceneSnapshot)
     ) async -> Result<[String], AppFailure> {
         guard !isBusy else {
@@ -887,7 +887,7 @@ final class DocumentStore {
             status.report(.document, operation)
             return .success(fresh.1)
         case .failure(let failure):
-            status.report(.document, failure: failure)
+            if reportsFailure { status.report(.document, failure: failure) }
             return .failure(failure)
         }
     }
@@ -1215,7 +1215,7 @@ final class DocumentStore {
                     scene = after
                 } catch {
                     problems.append(
-                        AppFailure.wrap(error, operation: "fix model").localizedDescription)
+                        AppFailure.wrap(error, operation: "fix model").plainText)
                 }
             }
             return (reports, scene, problems)

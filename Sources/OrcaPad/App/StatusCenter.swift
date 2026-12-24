@@ -35,6 +35,14 @@ enum AppFailure: Error, LocalizedError, Sendable {
         }
     }
 
+    /// The message without the name of the call it came from, for a dialog
+    /// that says itself what was being done.
+    var plainText: String {
+        let text = localizedDescription
+        guard text.hasPrefix("orca_"), let colon = text.range(of: ": ") else { return text }
+        return String(text[colon.upperBound...])
+    }
+
     static func wrap(_ error: any Error, operation: String) -> AppFailure {
         if let failure = error as? AppFailure { return failure }
         if let bridge = error as? BridgeError { return .bridge(bridge) }
