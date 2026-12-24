@@ -82,16 +82,17 @@ enum PluginRuntime {
             defer { free(answer) }
             return String(cString: answer)
         }
-        struct Failure: Decodable { let type: String?; let error: String? }
-        struct Success: Decodable { let ok: Value }
         let data = Data(text.utf8)
         let failure = try JSONDecoder().decode(Failure.self, from: data)
         if let message = failure.error {
             throw PluginError(type: failure.type ?? "", message: message)
         }
         if let nothing = PluginNothing() as? Value { return nothing }
-        return try JSONDecoder().decode(Success.self, from: data).ok
+        return try JSONDecoder().decode(Success<Value>.self, from: data).ok
     }
+
+    private struct Failure: Decodable { let type: String?; let error: String? }
+    private struct Success<Value: Decodable>: Decodable { let ok: Value }
 
     static func encode(_ value: Any) throws -> String {
         let data = try JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed])
