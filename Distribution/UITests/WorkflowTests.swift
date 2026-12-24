@@ -50,17 +50,7 @@ final class WorkflowTests: XCTestCase {
 
         // Printer.
         waitUntilEnabled(combo, 60)
-        combo.tap()
-        let search = app.textFields["presets.search"]
-        XCTAssertTrue(search.waitForExistence(timeout: 10))
-        search.tap()
-        search.typeText("Sidewinder X1")
-        let printer = app.buttons["Artillery Sidewinder X1 0.4 nozzle"].firstMatch
-        XCTAssertTrue(printer.waitForExistence(timeout: 10))
-        printer.tap()
-        let chosen = NSPredicate(format: "label CONTAINS 'Sidewinder X1'")
-        expectation(for: chosen, evaluatedWith: combo)
-        waitForExpectations(timeout: 60)
+        choosePrinter("Artillery Sidewinder X1 0.4 nozzle")
 
         // Model.
         addCube()
@@ -144,6 +134,76 @@ final class WorkflowTests: XCTestCase {
         XCTAssertTrue(app.buttons["Add setting"].waitForExistence(timeout: 20))
     }
 
+    /// A plugin from its project page to its own page in the Device tab, with
+    /// a simulated printer: PLUGIN_LINK names the project (default: the
+    /// FlashForge Device Tab, which is not part of this repository).
+    func testPlugin() throws {
+        let printer = try SimulatedCreator()
+        defer { printer.stop() }
+        launch(tab: "prepare")
+        XCTAssertTrue(combo.waitForExistence(timeout: 60))
+        waitUntilEnabled(combo, 60)
+        choosePrinter("Flashforge Creator 5 Pro 0.4 nozzle")
+
+        app.buttons["menu.file"].tap()
+        app.buttons["Plugins…"].tap()
+        app.buttons["Install from link…"].tap()
+        let link = app.alerts.textFields.firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 10))
+        link.typeText("https://github.com/UshMask/flashforge-device-tab")
+        app.alerts.buttons["Install"].tap()
+        let allow = app.alerts.buttons["Allow"]
+        XCTAssertTrue(allow.waitForExistence(timeout: 90), "no permission question")
+        shot("plugin-permission")
+        allow.tap()
+        XCTAssertTrue(app.buttons["plugin.run"].waitForExistence(timeout: 60), "the plugin does not run")
+        settle(1)
+        shot("plugin-details")
+        app.navigationBars.buttons.firstMatch.tap()
+        settle(1)
+        app.buttons["Done"].tap()
+        app.buttons["tab.device"].tap()
+        let page = app.webViews.firstMatch
+        XCTAssertTrue(page.waitForExistence(timeout: 30))
+        settle(8)
+        shot("plugin-setup")
+        dump(page, "plugin-setup")
+        try setUpPrinter(in: page)
+        settle(8)
+        shot("plugin-monitor")
+        dump(page, "plugin-monitor")
+        XCTAssertTrue(printer.wasAsked, "the plugin never reached the printer")
+        XCTAssertTrue(
+            page.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Benchy'")).firstMatch
+                .waitForExistence(timeout: 30), "no live status")
+    }
+
+    private func setUpPrinter(in page: XCUIElement) throws {
+        for (label, text) in [("address", "127.0.0.1"), ("CheckCode", "code"), ("erial number", "SN-C5P")] {
+            let match = NSPredicate(format: "label CONTAINS[c] %@ OR placeholderValue CONTAINS[c] %@", label, label)
+            var field = page.textFields.matching(match).firstMatch
+            if !field.exists { field = page.secureTextFields.matching(match).firstMatch }
+            XCTAssertTrue(field.waitForExistence(timeout: 10), "no field for \(label)")
+            field.tap()
+            settle(1)
+            field.typeText(text)
+        }
+        shot("plugin-setup-filled")
+        let save = page.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Save' OR label BEGINSWITH 'Connect'"))
+        XCTAssertTrue(save.firstMatch.waitForExistence(timeout: 5))
+        save.firstMatch.tap()
+    }
+
+    private func dump(_ element: XCUIElement, _ name: String) {
+        guard let directory = ProcessInfo.processInfo.environment["SHOTS_DIR"] else { return }
+        do {
+            try element.debugDescription.write(
+                toFile: directory + "/\(isPad ? "ipad" : "iphone")-\(name).txt", atomically: true, encoding: .utf8)
+        } catch {
+            XCTFail("dump \(name): \(error)")
+        }
+    }
+
     // MARK: Steps
 
     private var combo: XCUIElement { app.buttons["combo.machine"] }
@@ -152,6 +212,19 @@ final class WorkflowTests: XCTestCase {
         app = XCUIApplication()
         app.launchArguments = ["-tips.enabled", "NO", "-orcapad.initialTab", tab]
         app.launch()
+    }
+
+    private func choosePrinter(_ name: String) {
+        combo.tap()
+        let search = app.textFields["presets.search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        search.tap()
+        search.typeText(name.replacingOccurrences(of: " nozzle", with: ""))
+        let printer = app.buttons[name].firstMatch
+        XCTAssertTrue(printer.waitForExistence(timeout: 10))
+        printer.tap()
+        expectation(for: NSPredicate(format: "label CONTAINS %@", name), evaluatedWith: combo)
+        waitForExpectations(timeout: 60)
     }
 
     private func addCube() {
