@@ -6,7 +6,7 @@
 # closure, each compiled by Bridge/build-core.sh against the pinned host
 # headers (Bridge/tools/fetch-host-headers.sh) and Homebrew's gmp.h/mpfr.h.
 #
-#   brew install bash gmp mpfr        # bash >= 4.3 (macOS ships 3.2)
+#   brew install bash gmp mpfr cmake ninja  # bash >= 4.3 (macOS ships 3.2)
 #   ./Bridge/build-xcframework.sh [output-dir]   # default: Prebuilt/
 #   ./Bridge/build-xcframework.sh --slices-only  # compile ORCAPAD_SLICES only
 #   ./Bridge/build-xcframework.sh --assemble [output-dir]
@@ -49,6 +49,8 @@ if [ "$MODE" != assemble ]; then
             simulator) sdk=iphonesimulator; target=arm64-apple-ios17.0-simulator ;;
         esac
         echo "==> building the $name slice" >&2
+        ORCAPAD_OCCT_ROOT="$("$ROOT/Bridge/tools/fetch-occt.sh" "$slice")"
+        export ORCAPAD_OCCT_ROOT
         SDK="$(xcrun --sdk "$sdk" --show-sdk-path)" \
         CLANG="$(xcrun --sdk "$sdk" --find clang++)" \
         TARGET="$target" \

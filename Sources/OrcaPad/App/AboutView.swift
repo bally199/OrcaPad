@@ -130,7 +130,7 @@ struct AboutView: View {
                 PreferencesScreen()
             }
         }
-        .preferredColorScheme(.dark)
+        .followsAppTheme()
     }
 
     private func load() {

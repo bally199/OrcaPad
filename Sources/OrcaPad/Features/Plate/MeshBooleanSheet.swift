@@ -65,6 +65,7 @@ struct MeshBooleanSheet: View {
                 }
             }
         }
+        .tint(DesktopTheme.accent)
         .presentationDetents([.medium, .large])
         .interactiveDismissDisabled(isWorking)
         .onAppear {

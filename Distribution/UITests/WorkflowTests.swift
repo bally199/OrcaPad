@@ -170,6 +170,50 @@ final class WorkflowTests: XCTestCase {
         shot("calibration-preview")
     }
 
+    /// Every page in the light theme.
+    func testLightTheme() {
+        launch(tab: "home", arguments: ["-app.theme", "Light"])
+        XCTAssertTrue(app.buttons["tab.home"].waitForExistence(timeout: 60))
+        settle(4)
+        shot("light-home")
+        app.buttons["tab.prepare"].tap()
+        XCTAssertTrue(combo.waitForExistence(timeout: 60))
+        waitUntilEnabled(combo, 60)
+        choosePrinter("Artillery Sidewinder X1 0.4 nozzle")
+        addCube()
+        settle(3)
+        shot("light-prepare")
+        let slice = app.buttons["action.slice"]
+        waitUntilEnabled(slice, 20)
+        slice.tap()
+        let print = app.buttons["action.print"]
+        XCTAssertTrue(print.waitForExistence(timeout: 240))
+        waitUntilEnabled(print, 240)
+        settle(4)
+        shot("light-preview")
+        app.buttons["tab.device"].tap()
+        settle(2)
+        shot("light-device")
+    }
+
+    /// A STEP file opened from outside: desktop's question, then the parts.
+    func testStepImport() throws {
+        let directory = try XCTUnwrap(ProcessInfo.processInfo.environment["SHOTS_DIR"])
+        launch(tab: "prepare")
+        XCTAssertTrue(combo.waitForExistence(timeout: 60))
+        waitUntilEnabled(combo, 60)
+        choosePrinter("Artillery Sidewinder X1 0.4 nozzle")
+        app.open(URL(fileURLWithPath: directory + "/box-and-cylinder.step"))
+        let ok = app.buttons["step.ok"]
+        XCTAssertTrue(ok.waitForExistence(timeout: 30), "no STEP question")
+        settle(1)
+        shot("step-dialog")
+        ok.tap()
+        waitUntilEnabled(app.buttons["action.slice"], 60)
+        settle(3)
+        shot("step-plate")
+    }
+
     private func openCalibration(_ name: String) {
         if isPad {
             app.buttons["menu.calibration"].tap()
@@ -265,9 +309,9 @@ final class WorkflowTests: XCTestCase {
 
     private var combo: XCUIElement { app.buttons["combo.machine"] }
 
-    private func launch(tab: String) {
+    private func launch(tab: String, arguments: [String] = []) {
         app = XCUIApplication()
-        app.launchArguments = ["-tips.enabled", "NO", "-orcapad.initialTab", tab]
+        app.launchArguments = ["-tips.enabled", "NO", "-orcapad.initialTab", tab] + arguments
         app.launch()
     }
 

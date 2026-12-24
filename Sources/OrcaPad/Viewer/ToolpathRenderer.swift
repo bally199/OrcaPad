@@ -96,6 +96,8 @@ final class ToolpathRenderer: NSObject, MTKViewDelegate {
     private var flatPipeline: MTLRenderPipelineState!
     private var depthState: MTLDepthStencilState!
 
+    /// Set once, before the first `configure`.
+    var palette = BedPalette.dark
     private var bedVB: MTLBuffer?
     private var plateSurface: [VertexPC] = []
     private var bedVertexCount = 0
@@ -168,9 +170,9 @@ final class ToolpathRenderer: NSObject, MTKViewDelegate {
         guard key != appliedKey else { return }
         appliedKey = key
 
-        let grid = Geometry.bedGrid(for: key.bed)
+        let grid = Geometry.bedGrid(for: key.bed, palette: palette)
         bedVertexCount = grid.count
-        plateSurface = Geometry.bedSurface(for: key.bed)
+        plateSurface = Geometry.bedSurface(for: key.bed, palette: palette)
         bedVB = grid.isEmpty ? nil : device.makeBuffer(
             bytes: grid,
             length: MemoryLayout<VertexPC>.stride * grid.count,

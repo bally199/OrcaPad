@@ -67,6 +67,7 @@ struct PlateTabView: View {
     @State private var showGridlines = true
     @State private var viewerMSAA = true
     @State private var showFPS = false
+    @Environment(\.colorScheme) private var colorScheme
     @State private var booleanTarget: BooleanTarget?
     @State private var repairMessage: String?
     @State private var simplifyPresented = false
@@ -798,7 +799,7 @@ struct PlateTabView: View {
             // MSAA rebuild: pipelines are compiled for the view's sample
             // count, so the toggle recreates the canvas instead of mutating
             // the live MTKView (which would invalidate every pipeline).
-            .id(viewerMSAA)
+            .id("\(viewerMSAA) \(colorScheme)")
         } else {
             Color(red: 0.075, green: 0.078, blue: 0.093)
         }
@@ -3929,12 +3930,7 @@ private enum ImportTypes {
         return type
     }
 
-    static let models: [UTType] = ["stl", "obj", "amf", "3mf"].map { ext in
-        guard let type = UTType(filenameExtension: ext, conformingTo: .data) else {
-            preconditionFailure("iOS did not provide a content type for .\(ext)")
-        }
-        return type
-    }
+    static let models = ModelFileTypes.all
 }
 
 private struct PlateActionButton: View {

@@ -11,6 +11,7 @@ import UniformTypeIdentifiers
 /// legend, and travel toggle. Data comes from the engine's GCodeProcessor.
 struct PreviewTabView: View {
     @Environment(AppEnvironment.self) private var environment
+    @Environment(\.colorScheme) private var colorScheme
     @State private var store = GcodePreviewStore()
     /// Shown from the start like the desktop's, where it does not cover the
     /// model; nil until the person decides.
@@ -304,6 +305,7 @@ struct PreviewTabView: View {
                 toolPosition: store.toolSegment?.end,
                 frameRequest: frameRequest
             )
+            .id(colorScheme)
             .ignoresSafeArea()
 
             // One wide top pill bar (Plate-style chrome): Scheme | View |

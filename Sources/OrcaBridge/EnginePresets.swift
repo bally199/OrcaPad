@@ -69,6 +69,19 @@ public enum EngineRuntime {
         }
         return .success(())
     }
+
+    /// How STEP files become meshes (desktop's import dialog), from now on.
+    public static func setStepImport(
+        linearDeflection: Double, angleDeflection: Double, splitCompounds: Bool
+    ) -> Result<Void, BridgeError> {
+        let operation = "EngineRuntime.setStepImport"
+        if let error = bridgeFailure(operation: operation, call: {
+            orca_engine_set_step_import(linearDeflection, angleDeflection, splitCompounds ? 1 : 0)
+        }) {
+            return .failure(error)
+        }
+        return .success(())
+    }
 }
 
 /// Swift wrapper over the engine's system-preset bundle. Loading walks the

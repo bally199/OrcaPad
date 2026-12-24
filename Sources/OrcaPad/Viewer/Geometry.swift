@@ -20,24 +20,44 @@ struct VertexPC: Sendable {
 
 // MARK: - Geometry builders
 
-enum Geometry {
-    /// Desktop dark theme (Bed3D::DEFAULT_MODEL_COLOR_DARK and
-    /// PartPlate::LINE_TOP_*_DARK_COLOR).
-    private static let plateColor = SIMD4<Float>(0.255, 0.255, 0.283, 1)
-    private static let gridThin = SIMD4<Float>(0.298, 0.298, 0.333, 1)
-    private static let gridBold = SIMD4<Float>(0.384, 0.384, 0.412, 1)
-    private static let gridEdge = SIMD4<Float>(0.52, 0.52, 0.55, 1)
+/// The plate's colours in desktop's two themes (Bed3D::DEFAULT_MODEL_COLOR,
+/// PartPlate::LINE_TOP_* and their _DARK versions).
+struct BedPalette: Sendable, Equatable {
+    var plate: SIMD4<Float>
+    var gridThin: SIMD4<Float>
+    var gridBold: SIMD4<Float>
+    var edge: SIMD4<Float>
+    /// The other plates of the project.
+    var otherEdge: SIMD4<Float>
+    var otherGrid: SIMD4<Float>
 
+    static let dark = BedPalette(
+        plate: SIMD4(0.255, 0.255, 0.283, 1),
+        gridThin: SIMD4(0.298, 0.298, 0.333, 1),
+        gridBold: SIMD4(0.384, 0.384, 0.412, 1),
+        edge: SIMD4(0.52, 0.52, 0.55, 1),
+        otherEdge: SIMD4(0.431, 0.431, 0.463, 1),
+        otherGrid: SIMD4(0.384, 0.384, 0.412, 1))
+    static let light = BedPalette(
+        plate: SIMD4(0.326, 0.337, 0.337, 1),
+        gridThin: SIMD4(0.416, 0.427, 0.425, 1),
+        gridBold: SIMD4(0.529, 0.545, 0.533, 1),
+        edge: SIMD4(0.64, 0.65, 0.645, 1),
+        otherEdge: SIMD4(0.62, 0.62, 0.62, 1),
+        otherGrid: SIMD4(0.78, 0.78, 0.78, 1))
+}
+
+enum Geometry {
     /// The printer's plate as two triangles in the bed-centered viewer
     /// frame, a hair under the grid.
-    static func bedSurface(for bed: EngineBed) -> [VertexPC] {
+    static func bedSurface(for bed: EngineBed, palette: BedPalette) -> [VertexPC] {
         guard bed.maxX > bed.minX, bed.maxY > bed.minY else { return [] }
         let center = bed.center
         func corner(_ x: Float, _ y: Float) -> VertexPC {
             VertexPC(
                 position: CoordinateMapper.viewerPoint(
                     fromEngine: SIMD3(x, y, -0.2), bedCenter: center),
-                color: plateColor)
+                color: palette.plate)
         }
         let a = corner(bed.minX, bed.minY), b = corner(bed.maxX, bed.minY)
         let c = corner(bed.maxX, bed.maxY), d = corner(bed.minX, bed.maxY)
@@ -48,7 +68,7 @@ enum Geometry {
     /// from the plate's origin, every fifth one stronger, wider steps on
     /// very large beds, and the plate's edge. `bed` is in engine (z-up)
     /// millimetres.
-    static func bedGrid(for bed: EngineBed) -> [VertexPC] {
+    static func bedGrid(for bed: EngineBed, palette: BedPalette) -> [VertexPC] {
         guard bed.maxX > bed.minX, bed.maxY > bed.minY else { return [] }
         let center = bed.center
         var verts: [VertexPC] = []
@@ -65,19 +85,19 @@ enum Geometry {
         var index = 1
         while bed.minX + Float(index) * step < bed.maxX {
             let x = bed.minX + Float(index) * step
-            line(x, bed.minY, x, bed.maxY, index % 5 == 0 ? gridBold : gridThin)
+            line(x, bed.minY, x, bed.maxY, index % 5 == 0 ? palette.gridBold : palette.gridThin)
             index += 1
         }
         index = 1
         while bed.minY + Float(index) * step < bed.maxY {
             let y = bed.minY + Float(index) * step
-            line(bed.minX, y, bed.maxX, y, index % 5 == 0 ? gridBold : gridThin)
+            line(bed.minX, y, bed.maxX, y, index % 5 == 0 ? palette.gridBold : palette.gridThin)
             index += 1
         }
-        line(bed.minX, bed.minY, bed.maxX, bed.minY, gridEdge)
-        line(bed.maxX, bed.minY, bed.maxX, bed.maxY, gridEdge)
-        line(bed.maxX, bed.maxY, bed.minX, bed.maxY, gridEdge)
-        line(bed.minX, bed.maxY, bed.minX, bed.minY, gridEdge)
+        line(bed.minX, bed.minY, bed.maxX, bed.minY, palette.edge)
+        line(bed.maxX, bed.minY, bed.maxX, bed.maxY, palette.edge)
+        line(bed.maxX, bed.maxY, bed.minX, bed.maxY, palette.edge)
+        line(bed.minX, bed.maxY, bed.minX, bed.minY, palette.edge)
         return verts
     }
 

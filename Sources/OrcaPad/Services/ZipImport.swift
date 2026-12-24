@@ -53,7 +53,7 @@ enum ZipImportError: Error, LocalizedError, Sendable {
 /// Everything throws with context; there are no silent skips.
 enum ZipImport {
     /// Engine `Model::read_from_file` geometry extensions (ImportTypes).
-    static let modelExtensions: Set<String> = ["stl", "obj", "amf", "3mf"]
+    static let modelExtensions = Set(ModelFileTypes.extensions)
 
     /// Per-entry uncompressed cap and total archive cap (zip-bomb guard).
     private static let maxEntryBytes = 512 * 1024 * 1024

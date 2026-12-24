@@ -1253,6 +1253,15 @@ orca_result orca_presets_resolved_config(orca_presets *presets,
 /// tables). Set it once, before the first orca_presets_new.
 orca_result orca_engine_set_resources_dir(const char *path);
 
+/// Process-wide: how STEP files are turned into meshes (ABI v45; desktop's
+/// import dialog). `linear_deflection` 0.001..0.1 and `angle_deflection`
+/// 0.01..1, smaller is finer; `split_compounds` gives each solid of a
+/// compound its own object. Until it is called desktop's defaults apply
+/// (0.003, 0.5, 0). Used by every call that reads a model file.
+orca_result orca_engine_set_step_import(double linear_deflection,
+                                        double angle_deflection,
+                                        uint8_t split_compounds);
+
 /// Desktop "Migrate Filament Presets" (OrcaSlicer 2.5; ABI v43). 2.5
 /// restructured many system filament presets, so a user filament preset
 /// that inherited its printer list from one of them can stop showing on

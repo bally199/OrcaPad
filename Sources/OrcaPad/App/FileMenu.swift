@@ -189,6 +189,16 @@ struct FileMenu: View {
             } label: {
                 Label("Each object as an STL…", systemImage: "square.grid.3x3")
             }
+            Button {
+                Task { await document.exportDRC(projectName: name, separately: false) }
+            } label: {
+                Label("All objects as one DRC…", systemImage: "cube.fill")
+            }
+            Button {
+                Task { await document.exportDRC(projectName: name, separately: true) }
+            } label: {
+                Label("Each object as a DRC…", systemImage: "square.grid.3x3")
+            }
             if let export = document.lastExport {
                 ShareLink(item: export) {
                     Label("Share \(export.lastPathComponent)", systemImage: "square.and.arrow.up")

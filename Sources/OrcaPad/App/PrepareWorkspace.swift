@@ -101,7 +101,7 @@ struct PrepareWorkspace: View {
     /// or down steps one level.
     private var handle: some View {
         Capsule()
-            .fill(Color.white.opacity(0.35))
+            .fill(DesktopTheme.outline)
             .frame(width: 40, height: 5)
             .frame(maxWidth: .infinity)
             .frame(height: Self.handleHeight)

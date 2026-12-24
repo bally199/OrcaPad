@@ -30,8 +30,7 @@ struct HomeView: View {
 
     private static let projectTypes: [UTType] =
         [UTType(filenameExtension: "3mf", conformingTo: .data)].compactMap { $0 }
-    private static let modelTypes: [UTType] =
-        ["stl", "obj", "amf", "3mf"].compactMap { UTType(filenameExtension: $0, conformingTo: .data) }
+    private static let modelTypes = ModelFileTypes.all
     private static let manualURL = URL(string: "https://www.orcaslicer.com/wiki")
 
     var body: some View {
@@ -330,7 +329,7 @@ struct HomeView: View {
     private func projectCard(_ url: URL) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             ZStack {
-                Rectangle().fill(Color.white.opacity(0.06))
+                Rectangle().fill(DesktopTheme.cardBackground)
                 Image(systemName: "cube.transparent")
                     .font(.system(size: 34, weight: .light))
                     .foregroundStyle(.secondary)

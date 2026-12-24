@@ -214,6 +214,26 @@ struct CalibrationFields: View {
     }
 }
 
+/// Label left, fields right; unlike LabeledContent, each field stays an
+/// element of its own.
+private struct FieldRow<Fields: View>: View {
+    let label: String
+    @ViewBuilder let fields: Fields
+
+    init(_ label: String, @ViewBuilder fields: () -> Fields) {
+        self.label = label
+        self.fields = fields()
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(label).accessibilityHidden(true)
+            Spacer(minLength: 8)
+            fields
+        }
+    }
+}
+
 /// A labelled number with its unit.
 private struct NumberRow: View {
     let label: String
@@ -229,11 +249,9 @@ private struct NumberRow: View {
     }
 
     var body: some View {
-        LabeledContent(label) {
-            HStack(spacing: 6) {
+        FieldRow(label) {
                 NumberField(label: label, text: $text, id: id)
                 if !unit.isEmpty { Text(unit).foregroundStyle(.secondary) }
-            }
         }
     }
 }
@@ -255,13 +273,11 @@ private struct PairRow: View {
     }
 
     var body: some View {
-        LabeledContent(label) {
-            HStack(spacing: 6) {
+        FieldRow(label) {
                 NumberField(label: label, text: $first, id: id + ".1")
                 Text("/").foregroundStyle(.secondary)
                 NumberField(label: label, text: $second, id: id + ".2")
                 if !unit.isEmpty { Text(unit).foregroundStyle(.secondary) }
-            }
         }
     }
 }
@@ -295,14 +311,12 @@ private struct ListRow: View {
     }
 
     var body: some View {
-        LabeledContent(label) {
-            HStack(spacing: 6) {
+        FieldRow(label) {
                 TextField(label, text: $text, prompt: Text("optional"))
                     .keyboardType(.numbersAndPunctuation)
                     .multilineTextAlignment(.trailing)
                     .accessibilityLabel(label)
                 Text(unit).foregroundStyle(.secondary)
-            }
         }
     }
 }

@@ -33,9 +33,11 @@ mkdir -p "$BUILD/gen/libslic3r" "$BUILD/obj"
 CFLAGS=(
     -std=c++17 -O2 -DNDEBUG -Wno-deprecated-declarations
     # ORDER MATTERS: shim-host FIRST (host md5 override), then the shared
-    # platform shims (boost/log, boost/nowide, tbb, occt stub).
+    # platform shims (boost/log, boost/nowide, tbb).
     -I"$ROOT/Bridge/shim-host"
-    -I"$ROOT/Bridge/shim" -I"$ROOT/Bridge/shim/occt-stub"
+    # OpenCASCADE: the distribution's (apt install libocct-data-exchange-dev;
+    # 7.6 is enough here, the iOS build uses OrcaSlicer's pinned release).
+    -I"$ROOT/Bridge/shim" -I"${ORCAPAD_OCCT_INCLUDE:-/usr/include/opencascade}"
     # real oneTBB (Bridge/engine-sources.sh), resumable tasks off
     -I"$ROOT/Bridge/cache/oneTBB/include" -D__TBB_RESUMABLE_TASKS=0
     -I"$SRC" -I"$SRC/libslic3r" -I"$BUILD/gen"
@@ -219,10 +221,14 @@ HOST_ARCHIVE="$BUILD/libengine-host.a"
 rm -f "$HOST_ARCHIVE"
 ar rcs "$HOST_ARCHIVE" "${OBJS[@]}"
 "$CXX" "${SAN_FLAGS[@]}" -o "$OUT" "$OBJ/contract_tests.o" "$HOST_ARCHIVE" \
+    -lTKXDESTEP -lTKSTEP -lTKSTEP209 -lTKSTEPAttr -lTKSTEPBase -lTKXSBase -lTKXCAF \
+    -lTKVCAF -lTKLCAF -lTKCAF -lTKCDF -lTKMesh -lTKShHealing -lTKTopAlgo -lTKGeomAlgo \
+    -lTKBRep -lTKGeomBase -lTKG3d -lTKG2d -lTKMath -lTKernel \
     -lpthread -ldl -lm -lgmp -lmpfr -latomic
 file "$OUT"
 
 # --- run ---
 export ORCAPAD_TEST_PROFILES_DIR="$ROOT/upstream/orcaslicer/resources/profiles"
+export ORCAPAD_TEST_FIXTURES_DIR="$ROOT/Bridge/tools/fixtures"
 echo "==> running contract tests" >&2
 "$OUT"

@@ -5,6 +5,7 @@
 #include "orca_calibration.hpp"
 
 #include "libslic3r/MeshRepair.hpp"
+#include "libslic3r/Format/DRC.hpp"
 #include "libslic3r/MeshBoolean.hpp"
 #include "libslic3r/I18N.hpp"
 
@@ -131,6 +132,7 @@ void orca_result_dispose(orca_result *result) {
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PresetCacheFormat.hpp"
+#include <boost/algorithm/string/predicate.hpp>
 #include <boost/filesystem.hpp>
 #include "libslic3r/Geometry/ConvexHull.hpp"
 #include "libslic3r/ClipperUtils.hpp"
@@ -2255,6 +2257,46 @@ static void orcapad_rest_on_bed(Slic3r::ModelObject *object,
     object->invalidate_bounding_box();
 }
 
+/// How STEP files are meshed (orca_engine_set_step_import); guarded by the
+/// engine lock like every other engine global.
+static struct {
+    double linear_deflection = 0.003;
+    double angle_deflection = 0.5;
+    bool split_compounds = false;
+} orcapad_step_import;
+
+orca_result orca_engine_set_step_import(double linear_deflection,
+                                        double angle_deflection,
+                                        uint8_t split_compounds) {
+    constexpr const char *operation = "orca_engine_set_step_import";
+    if (!(linear_deflection >= 0.001 && linear_deflection <= 0.1))
+        return orcapad_fail(ORCA_STATUS_INVALID_ARGUMENT, operation,
+                            "Please input a valid value (0.001 < linear deflection < 0.1)");
+    if (!(angle_deflection >= 0.01 && angle_deflection <= 1.0))
+        return orcapad_fail(ORCA_STATUS_INVALID_ARGUMENT, operation,
+                            "Please input a valid value (0.01 < angle deflection < 1.0)");
+    if (split_compounds > 1)
+        return orcapad_fail(ORCA_STATUS_INVALID_ARGUMENT, operation,
+                            "split_compounds must be 0 or 1");
+    return orcapad_guard(operation, [&]() -> orca_result {
+        orcapad_step_import.linear_deflection = linear_deflection;
+        orcapad_step_import.angle_deflection = angle_deflection;
+        orcapad_step_import.split_compounds = split_compounds != 0;
+        return orcapad_ok();
+    });
+}
+
+/// Model::read_from_file for every model type the desktop imports; STEP has
+/// a reader of its own there too (Plater::priv::load_files).
+static Slic3r::Model orcapad_read_model(const std::string &path, Slic3r::LoadStrategy strategy) {
+    if (boost::algorithm::iends_with(path, ".step") || boost::algorithm::iends_with(path, ".stp"))
+        return Slic3r::Model::read_from_step(
+            path, strategy, nullptr, nullptr, nullptr,
+            orcapad_step_import.linear_deflection, orcapad_step_import.angle_deflection,
+            orcapad_step_import.split_compounds);
+    return Slic3r::Model::read_from_file(path, nullptr, nullptr, strategy);
+}
+
 orca_result orca_plater_new(orca_plater **out) {
     constexpr const char *operation = "orca_plater_new";
     if (out) *out = nullptr;
@@ -2305,9 +2347,8 @@ orca_result orca_plater_import_model(orca_plater *plater, const char *path,
                                 "document revision is exhausted");
         // Geometry import (desktop "Import 3MF/STL/OBJ/AMF"): configs inside
         // project files are NOT applied here — that is project open.
-        Slic3r::Model temporary = Slic3r::Model::read_from_file(
-            path, nullptr, nullptr,
-            Slic3r::LoadStrategy::AddDefaultInstances | Slic3r::LoadStrategy::LoadModel);
+        Slic3r::Model temporary = orcapad_read_model(
+            path, Slic3r::LoadStrategy::AddDefaultInstances | Slic3r::LoadStrategy::LoadModel);
         if (temporary.objects.empty())
             return orcapad_fail(ORCA_STATUS_INVALID_MODEL, operation,
                                 "input contains no model object");
@@ -3409,8 +3450,7 @@ orca_result orca_plater_volume_add_file(orca_plater *plater, orca_object_id obje
                                 "document revision is exhausted");
         // desktop load_modifier: read geometry only (mesh() transforms
         // instances, so the default identity instances are required)
-        Slic3r::Model loaded = Slic3r::Model::read_from_file(
-            path, nullptr, nullptr, Slic3r::LoadStrategy::LoadModel);
+        Slic3r::Model loaded = orcapad_read_model(path, Slic3r::LoadStrategy::LoadModel);
         if (loaded.objects.empty())
             return orcapad_fail(ORCA_STATUS_INVALID_MODEL, operation,
                                 "input contains no model object");
@@ -4415,9 +4455,12 @@ orca_result orca_plater_export_stl_all(orca_plater *plater,
         if (plater->model.objects.empty())
             return orcapad_fail(ORCA_STATUS_INVALID_MODEL, operation,
                                 "document contains no model object");
-        if (!Slic3r::store_stl(path, &plater->model, binary != 0))
+        const bool written = boost::algorithm::iends_with(path, ".drc")
+            ? Slic3r::store_drc(path, &plater->model, DRC_BITS_DEFAULT)
+            : Slic3r::store_stl(path, &plater->model, binary != 0);
+        if (!written)
             return orcapad_fail(ORCA_STATUS_IO_FAILURE, operation,
-                                "engine failed to write the STL");
+                                "engine failed to write the file");
         return orcapad_ok();
     });
 }
@@ -5613,7 +5656,7 @@ orca_result orca_plater_object_replace_mesh(orca_plater *plater,
                                 "object was not found");
         Slic3r::Model replacement;
         try {
-            replacement = Slic3r::Model::read_from_file(path);
+            replacement = orcapad_read_model(path, Slic3r::LoadStrategy::AddDefaultInstances);
         } catch (const std::exception &error) {
             return orcapad_fail(ORCA_STATUS_INVALID_MODEL, operation,
                                 error.what());
@@ -8935,9 +8978,12 @@ orca_result orca_plater_object_export_stl(orca_plater *plater,
         if (!object)
             return orcapad_fail(ORCA_STATUS_NOT_FOUND, operation,
                                 "object was not found");
-        if (!Slic3r::store_stl(path, object, binary != 0))
+        const bool written = boost::algorithm::iends_with(path, ".drc")
+            ? Slic3r::store_drc(path, object, DRC_BITS_DEFAULT)
+            : Slic3r::store_stl(path, object, binary != 0);
+        if (!written)
             return orcapad_fail(ORCA_STATUS_IO_FAILURE, operation,
-                                "engine failed to write the STL");
+                                "engine failed to write the file");
         return orcapad_ok();
     });
 }

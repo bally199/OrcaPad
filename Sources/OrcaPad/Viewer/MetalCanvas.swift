@@ -174,11 +174,14 @@ struct MetalCanvas: UIViewRepresentable {
         let view = CanvasView(frame: .zero, device: MTLCreateSystemDefaultDevice())
         view.depthStencilPixelFormat = .depth32Float
         view.sampleCount = msaa ? 4 : 1
-        view.clearColor = DesktopTheme.canvasClearColor
+        let scheme = context.environment.colorScheme
+        view.clearColor = DesktopTheme.canvasClearColor(scheme)
         view.isPaused = false
         view.enableSetNeedsDisplay = false
         view.preferredFramesPerSecond = 60
         context.coordinator.attach(view: view, onStatus: onStatus)
+        // A change of theme makes a new canvas (its `.id`).
+        context.coordinator.renderer?.palette = scheme == .light ? .light : .dark
         context.coordinator.manipulation = manipulation
         return view
     }

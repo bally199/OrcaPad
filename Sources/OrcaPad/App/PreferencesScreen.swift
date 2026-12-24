@@ -15,9 +15,11 @@ struct PreferencesScreen: View {
 
     // General
     @AppStorage("units.inches") private var measureInches = false
+    @AppStorage(AppTheme.key) private var theme = AppTheme.dark
     @AppStorage(TipCatalog.Storage.enabledKey) private var tipsEnabled = true
     @AppStorage("slice.auto") private var autoSlice = false
     // Files
+    @AppStorage(StepImport.askKey) private var asksForStep = true
     @AppStorage("recent.files.max") private var recentFilesMax = 10
     @AppStorage("autosave.intervalMinutes") private var autosaveInterval = 5
     // Presets
@@ -47,13 +49,17 @@ struct PreferencesScreen: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .followsAppTheme()
     }
 
     // MARK: General
 
     private var generalSection: some View {
         Section {
+            Picker("Theme", selection: $theme) {
+                ForEach(AppTheme.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .accessibilityIdentifier("preferences.theme")
             Picker("Units", selection: $measureInches) {
                 Text("Millimetres").tag(false)
                 Text("Inches").tag(true)
@@ -94,6 +100,7 @@ struct PreferencesScreen: View {
                         .monospacedDigit()
                 }
             }
+            Toggle("Show the STEP mesh parameters dialog on import", isOn: $asksForStep)
         } header: {
             Text("Files")
         } footer: {

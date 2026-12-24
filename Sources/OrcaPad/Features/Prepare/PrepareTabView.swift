@@ -597,7 +597,7 @@ struct PrepareTabView: View {
                 .background(Color(hex: colour) ?? .gray, in: RoundedRectangle(cornerRadius: 6))
                 .overlay(
                     RoundedRectangle(cornerRadius: 6)
-                        .strokeBorder(Color.white.opacity(0.25), lineWidth: 1)
+                        .strokeBorder(DesktopTheme.outline, lineWidth: 1)
                 )
                 .contentShape(Rectangle())
         }
@@ -870,7 +870,7 @@ struct PrepareTabView: View {
                                 .font(.footnote.weight(selected ? .semibold : .regular))
                                 .lineLimit(1)
                                 .foregroundStyle(
-                                    selected ? DesktopTheme.accentText : Color.white.opacity(0.72)
+                                    selected ? DesktopTheme.accentText : DesktopTheme.quietText
                                 )
                                 .padding(.horizontal, 8)
                                 .frame(height: 38)

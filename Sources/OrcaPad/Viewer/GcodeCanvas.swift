@@ -26,11 +26,14 @@ struct GcodeCanvas: UIViewRepresentable {
         let view = CanvasView(frame: .zero, device: MTLCreateSystemDefaultDevice())
         view.depthStencilPixelFormat = .depth32Float
         view.sampleCount = 4
-        view.clearColor = DesktopTheme.canvasClearColor
+        let scheme = context.environment.colorScheme
+        view.clearColor = DesktopTheme.canvasClearColor(scheme)
         view.isPaused = false
         view.enableSetNeedsDisplay = false
         view.preferredFramesPerSecond = 60
         context.coordinator.attach(view: view, onStatus: onStatus)
+        // A change of theme makes a new canvas (its `.id`).
+        context.coordinator.renderer?.palette = scheme == .light ? .light : .dark
         apply(to: context.coordinator)
         return view
     }

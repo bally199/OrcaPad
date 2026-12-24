@@ -36,6 +36,7 @@ DERIVED="${DERIVED:-$WORK/dd}"
 grep -rhoE --include='*.swift' '"[a-z][a-z0-9]*([.][a-z0-9]+)+"' "$ROOT/Sources/OrcaPad" | tr -d '"' |
     grep -vE '^(action|api|menu|prepare[.]mode|preset|presets|process|recent|slice|tips|units|upload)[.]' |
     sort -u > "$OUT_DIR/symbols.txt"
+cp "$ROOT/Bridge/tools/fixtures/box-and-cylinder.step" "$OUT_DIR/"
 
 step "generating the Xcode project"
 ORCAPAD_TEAM_ID="" ORCAPAD_PROFILE_UUID="" \

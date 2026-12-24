@@ -32,6 +32,8 @@ struct DesktopTopBar<Leading: View>: View {
         }
         .padding(.horizontal, sizeClass == .regular ? 8 : 4)
         .frame(maxWidth: .infinity)
+        .background(DesktopTheme.topBarBackground)
+        // The status bar's text follows the theme, so its strip does too.
         .background(DesktopTheme.barBackground.ignoresSafeArea(edges: .top))
         .overlay(alignment: .bottom) {
             Rectangle().fill(DesktopTheme.separator).frame(height: 1)
@@ -48,7 +50,7 @@ struct DesktopTopBar<Leading: View>: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                         .foregroundStyle(
-                            selection == tab ? DesktopTheme.accentText : Color.white.opacity(0.78)
+                            selection == tab ? DesktopTheme.topBarAccentText : Color.white.opacity(0.78)
                         )
                         .padding(.horizontal, sizeClass == .regular ? 18 : 6)
                         .frame(height: DesktopTheme.topBarHeight)

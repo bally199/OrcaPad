@@ -103,7 +103,7 @@ jobs:
         run: |
           xcode="$(xcodebuild -version | awk 'NR==2 {print $3}')"
           pin="$(git rev-parse HEAD:upstream/orcaslicer)"
-          echo "key=engine-v2-${{ matrix.slice }}-$xcode-$pin-${{ hashFiles('Bridge/engine-cxx/**', 'Bridge/shim/**', 'Bridge/engine-sources.sh', 'Bridge/build-core.sh', 'Bridge/build-xcframework.sh', 'Bridge/tools/fetch-host-headers.sh', 'Bridge/tools/gen_nlopt.py') }}" >> "$GITHUB_OUTPUT"
+          echo "key=engine-v2-${{ matrix.slice }}-$xcode-$pin-${{ hashFiles('Bridge/engine-cxx/**', 'Bridge/shim/**', 'Bridge/engine-sources.sh', 'Bridge/build-core.sh', 'Bridge/build-xcframework.sh', 'Bridge/tools/fetch-host-headers.sh', 'Bridge/tools/gen_nlopt.py', 'Bridge/tools/fetch-occt.sh') }}" >> "$GITHUB_OUTPUT"
       - name: Restore a previously built slice
         id: cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -116,7 +116,7 @@ jobs:
       - name: Install build tools
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          brew install bash ccache gmp mpfr
+          brew install bash ccache gmp mpfr cmake ninja
           "$(brew --prefix)/bin/bash" --version | head -1
       - name: Restore the compiler cache
         if: steps.cache.outputs.cache-hit != 'true'

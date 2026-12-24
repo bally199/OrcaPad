@@ -38,7 +38,7 @@ jobs:
         run: ./.github/scripts/select-xcode.sh
       - name: Engine slice
         env:
-          KEY: ${{ hashFiles('Bridge/engine-cxx/**', 'Bridge/shim/**', 'Bridge/engine-sources.sh', 'Bridge/build-core.sh', 'Bridge/build-xcframework.sh', 'Bridge/tools/fetch-host-headers.sh', 'Bridge/tools/gen_nlopt.py') }}
+          KEY: ${{ hashFiles('Bridge/engine-cxx/**', 'Bridge/shim/**', 'Bridge/engine-sources.sh', 'Bridge/build-core.sh', 'Bridge/build-xcframework.sh', 'Bridge/tools/fetch-host-headers.sh', 'Bridge/tools/gen_nlopt.py', 'Bridge/tools/fetch-occt.sh') }}
           ORCAPAD_CC_LAUNCHER: ccache
           ORCAPAD_SLICES: simulator
         run: |
@@ -46,7 +46,7 @@ jobs:
           keep="$HOME/.orcapad-ci/engine/$pin-$KEY"
           if [ ! -d "$keep" ]; then
             git submodule update --init --depth 1 upstream/orcaslicer
-            brew list ccache gmp mpfr bash >/dev/null 2>&1 || brew install bash ccache gmp mpfr
+            brew list ccache gmp mpfr bash cmake ninja >/dev/null 2>&1 || brew install bash ccache gmp mpfr cmake ninja
             export CCACHE_DIR="$HOME/.orcapad-ci/ccache"
             "$(brew --prefix)/bin/bash" ./Bridge/build-xcframework.sh --slices-only
             mkdir -p "$keep"

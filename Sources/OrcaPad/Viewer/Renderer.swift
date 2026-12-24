@@ -135,6 +135,8 @@ final class Renderer: NSObject, MTKViewDelegate {
     private var plateSurface: [VertexPC] = []
     /// Outlines of the non-current plates (ABI v27): dimmed rectangles in
     /// viewer space, rebuilt on every scene apply (cheap: <= 36 rects).
+    /// Set once, before the first scene.
+    var palette = BedPalette.dark
     private var plateOutlineVertices: [VertexPC] = []
     private var lastFrameTime: Float?
     /// Index of the selected plate (for framing + outline dimming).
@@ -1136,9 +1138,9 @@ final class Renderer: NSObject, MTKViewDelegate {
     // MARK: Scene setup
 
     private func buildScene(for bed: EngineBed) {
-        let grid = Geometry.bedGrid(for: bed)
+        let grid = Geometry.bedGrid(for: bed, palette: palette)
         gridVertexCount = grid.count
-        plateSurface = Geometry.bedSurface(for: bed)
+        plateSurface = Geometry.bedSurface(for: bed, palette: palette)
         gridVB = device.makeBuffer(
             bytes: grid, length: MemoryLayout<VertexPC>.stride * grid.count,
             options: .storageModeShared)
@@ -1323,8 +1325,8 @@ final class Renderer: NSObject, MTKViewDelegate {
         // Inactive plates are DIMMED MINI-BEDS: a border plus a sparse
         // grid (every 50 mm), clearly their own bed — never confused with
         // the current plate's border, never invisible.
-        let border = SIMD4<Float>(0.431, 0.431, 0.463, 1)
-        let line = SIMD4<Float>(0.384, 0.384, 0.412, 1)
+        let border = palette.otherEdge
+        let line = palette.otherGrid
         for plate in scene.plates where plate.index != scene.currentPlate {
             let a = CoordinateMapper.viewerPoint(
                 fromEngine: SIMD3(plate.origin.x, plate.origin.y, 0),

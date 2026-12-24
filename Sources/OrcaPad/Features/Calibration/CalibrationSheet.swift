@@ -73,6 +73,8 @@ struct CalibrationSheet: View {
                 }
             }
         }
+        .modifier(SelectsNumbersOnFocus())
+        .tint(DesktopTheme.accent)
         .interactiveDismissDisabled(isStarting)
         .task {
             let read = await environment.presets.calibrationInfo()

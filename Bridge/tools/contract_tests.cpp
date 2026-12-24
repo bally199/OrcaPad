@@ -5836,6 +5836,92 @@ static void test_align_boolean_repair(const std::string &dir) {
     orca_plater_free(plater);
 }
 
+// STEP and Draco files (ABI v45).
+static void test_step_and_drc(const std::string &dir) {
+    const char *fixtures = getenv("ORCAPAD_TEST_FIXTURES_DIR");
+    CHECK(fixtures != nullptr);
+    if (!fixtures) return;
+    const std::string step = std::string(fixtures) + "/box-and-cylinder.step";
+    const auto import = [&](const std::string &path, uint32_t objects, size_t *triangles) {
+        orca_plater *plater = nullptr;
+        GUARD(g0, orca_plater_new(&plater));
+        expect_ok(g0, "plater_new");
+        orca_object_id first = 0;
+        uint32_t count = 0;
+        orca_revision revision = 0;
+        GUARD(g1, orca_plater_import_model(plater, path.c_str(), 100.0, 100.0, &first, &count, &revision));
+        if (!g1.ok()) fprintf(stderr, "  %s: %s\n", path.c_str(), g1.diagnostic());
+        expect_ok(g1, path.c_str());
+        CHECK_EQ(count, objects);
+        orca_scene_snapshot snapshot = take_snapshot(plater);
+        *triangles = 0;
+        double low[3] = {1e300, 1e300, 1e300}, high[3] = {-1e300, -1e300, -1e300};
+        for (int32_t i = 0; i < snapshot.object_count; ++i) {
+            const orca_scene_object &object = snapshot.objects[i];
+            *triangles += object.index_count / 3;
+            const double *m = object.instances[0].matrix;
+            for (int32_t k = 0; k < object.position_count; ++k)
+                for (int axis = 0; axis < 3; ++axis) {
+                    const float *q = object.positions + static_cast<size_t>(k) * 3;
+                    const double v = m[axis] * q[0] + m[4 + axis] * q[1] + m[8 + axis] * q[2] + m[12 + axis];
+                    low[axis] = std::min(low[axis], v);
+                    high[axis] = std::max(high[axis], v);
+                }
+        }
+        CHECK_NEAR(high[0] - low[0], 58.0, 0.05); // box 0..30, cylinder 42..58
+        CHECK_NEAR(high[1] - low[1], 20.0, 0.05);
+        CHECK_NEAR(high[2] - low[2], 25.0, 0.05);
+        CHECK_NEAR(low[2], 0.0, 0.01);
+        orca_scene_snapshot_dispose(&snapshot);
+        return plater;
+    };
+    size_t fine = 0, coarse = 0, split = 0, packed = 0;
+    orca_plater *plater = import(step, 1, &fine);
+    CHECK(fine > 50);
+    // out as Draco and back in
+    const std::string drc = dir + "/step.drc", all = dir + "/step-all.drc";
+    orca_scene_snapshot snapshot = take_snapshot(plater);
+    GUARD(d1, orca_plater_object_export_stl(plater, snapshot.objects[0].id, drc.c_str(), 1));
+    expect_ok(d1, "export drc");
+    orca_scene_snapshot_dispose(&snapshot);
+    GUARD(d2, orca_plater_export_stl_all(plater, all.c_str(), 1));
+    expect_ok(d2, "export all as drc");
+    orca_plater_free(plater);
+    orca_plater_free(import(drc, 1, &packed));
+    CHECK_EQ(packed, fine);
+    orca_plater_free(import(all, 1, &packed));
+    CHECK_EQ(packed, fine);
+    // the dialog's settings
+    GUARD(s1, orca_engine_set_step_import(0.1, 1.0, 0));
+    expect_ok(s1, "coarse");
+    orca_plater_free(import(step, 1, &coarse));
+    CHECK(coarse < fine);
+    GUARD(s2, orca_engine_set_step_import(0.003, 0.5, 1));
+    expect_ok(s2, "split");
+    orca_plater_free(import(step, 2, &split));
+    CHECK_EQ(split, fine);
+    GUARD(s3, orca_engine_set_step_import(0.003, 0.5, 0));
+    expect_ok(s3, "defaults");
+    GUARD(e1, orca_engine_set_step_import(0.0, 0.5, 0));
+    expect_code(e1, ORCA_STATUS_INVALID_ARGUMENT, "linear deflection");
+    GUARD(e2, orca_engine_set_step_import(0.003, 2.0, 0));
+    expect_code(e2, ORCA_STATUS_INVALID_ARGUMENT, "angle deflection");
+    const std::string garbage = dir + "/garbage.step";
+    FILE *file = fopen(garbage.c_str(), "wb");
+    fputs("this is no step file", file);
+    fclose(file);
+    orca_plater *empty = nullptr;
+    GUARD(g2, orca_plater_new(&empty));
+    expect_ok(g2, "plater_new");
+    orca_object_id first = 0;
+    uint32_t count = 0;
+    orca_revision revision = 0;
+    GUARD(e3, orca_plater_import_model(empty, garbage.c_str(), 0, 0, &first, &count, &revision));
+    CHECK(!e3.ok());
+    expect_owned_diagnostic(e3, "garbage step");
+    orca_plater_free(empty);
+}
+
 // Calibration tests (ABI v45): every test of desktop's menu goes on the plate
 // and its slice varies what it is meant to vary.
 static std::set<double> gcode_values(const std::string &text, const std::string &pattern) {
@@ -6060,6 +6146,7 @@ int main() {
     // One group on its own, for work on it.
     if (const char *only = getenv("ORCAPAD_ONLY_TEST")) {
         if (strcmp(only, "calibration") == 0) test_calibration(dir, data_dir);
+        if (strcmp(only, "step") == 0) test_step_and_drc(dir);
         if (strcmp(only, "geometry") == 0) test_align_boolean_repair(dir);
         fprintf(stderr, "%s: %d checks, %d failures\n", only, checks, failures);
         return failures > 0 || checks == 0 ? 1 : 0;
@@ -6113,6 +6200,7 @@ int main() {
     test_arrange_orient(dir, data_dir);
     test_gcode_toolpath(dir);
     test_align_boolean_repair(dir);
+    test_step_and_drc(dir);
     test_calibration(dir, data_dir);
 
     fprintf(stderr, "\n═══ contract tests: %d checks, %d failures ═══\n",

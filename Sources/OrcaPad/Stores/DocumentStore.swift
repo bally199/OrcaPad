@@ -99,6 +99,7 @@ final class DocumentStore {
     }
 
     func importModel(from source: URL, bedCenter: SIMD2<Double>) async {
+        guard await stepIsPrepared(for: source) else { return }
         guard let plater, !isBusy else {
             status.report(.document, "import blocked: document is busy")
             return
@@ -421,6 +422,7 @@ final class DocumentStore {
     /// "Replace 3D file…": swap the object's mesh for a newly picked file
     /// and re-record it as the object's source.
     func replaceModelFile(objectID: ObjectID, from source: URL) async {
+        guard await stepIsPrepared(for: source) else { return }
         guard let plater, !isBusy else {
             status.report(.document, "replace blocked: document is busy")
             return
@@ -507,6 +509,55 @@ final class DocumentStore {
         case .success(let url):
             lastSavedProject = url
             status.report(.document, "project saved: \(url.lastPathComponent)")
+        case .failure(let failure):
+            status.report(.document, failure: failure)
+        }
+    }
+
+    /// Asks how to read a STEP file; false when the user cancelled.
+    let stepImport = StepImport()
+
+    private func stepIsPrepared(for source: URL) async -> Bool {
+        do {
+            return try await stepImport.prepare(for: source)
+        } catch {
+            status.report(.document, failure: .wrap(error, operation: "import model"))
+            return false
+        }
+    }
+
+    /// Desktop "Export as one DRC" / "as DRCs" (Draco, lossless).
+    func exportDRC(projectName: String, separately: Bool) async {
+        guard let plater, let scene, !isBusy else {
+            status.report(.document, "export blocked: document is busy")
+            return
+        }
+        let objects = scene.objects
+        let name = projectName.isEmpty ? "plater" : projectName
+        isMutating = true
+        let result = await BackgroundWork.run(operation: "export DRC") { () -> [URL] in
+            guard separately else {
+                let url = try EnginePaths.exportURL(name: name + "_all", pathExtension: "drc")
+                try plater.exportAllSTL(to: url.path)
+                return [url]
+            }
+            var urls: [URL] = []
+            for object in objects {
+                let url = try EnginePaths.exportURL(name: object.name, pathExtension: "drc")
+                try plater.exportSTL(objectID: object.id, to: url.path)
+                urls.append(url)
+            }
+            return urls
+        }
+        isMutating = false
+        switch result {
+        case .success(let urls):
+            lastExport = urls.last
+            status.report(
+                .document,
+                urls.count == 1
+                    ? "DRC exported: \(urls[0].lastPathComponent)"
+                    : "\(urls.count) DRCs exported to Files ▸ Exports")
         case .failure(let failure):
             status.report(.document, failure: failure)
         }
@@ -903,6 +954,7 @@ final class DocumentStore {
     /// Desktop "Load...": a file as one volume of `role` on the selected
     /// object (the file is copied into the sandbox first, like imports).
     func addVolume(from source: URL, role: VolumeRole, objectID: ObjectID) async {
+        guard await stepIsPrepared(for: source) else { return }
         guard let plater, !isBusy else {
             status.report(.document, "add part blocked: document is busy")
             return

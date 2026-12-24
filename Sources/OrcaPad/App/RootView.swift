@@ -226,7 +226,7 @@ struct RootView: View {
         .onChange(of: environment.printers.selectedName) { _, name in
             environment.plugins.notify("PresetSelected", name: name ?? "")
         }
-        .preferredColorScheme(.dark)
+        .followsAppTheme()
         .onChange(of: environment.presets.printVolume) { _, volume in
             // Machine selection changed the bed: re-derive the plate grid.
             guard let volume else { return }
@@ -288,6 +288,15 @@ struct RootView: View {
         .sheet(isPresented: $preferencesPresented) { PreferencesScreen() }
         .sheet(isPresented: $aboutPresented) { AboutView() }
         .sheet(isPresented: $pluginsPresented) { PluginsSheet() }
+        .sheet(item: Binding(
+            get: { environment.document.stepImport.request },
+            // Closing it any other way than by its buttons is a cancel.
+            set: { if $0 == nil, environment.document.stepImport.request != nil {
+                environment.document.stepImport.answer(nil)
+            } }
+        )) { request in
+            StepImportSheet(fileName: request.fileName, importer: environment.document.stepImport)
+        }
         .sheet(item: $calibration) { test in
             CalibrationSheet(test: test) { selectedTab = .prepare }
         }

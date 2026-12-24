@@ -258,6 +258,10 @@ engine_sources() {
                  | LC_ALL=C sort)
     printf 'cxx\t%s\t-I%s/src -I%s/gen\n' "$SRC/libslic3r/Format/DRC.cpp" "$DRACO" "$DRACO"
 
+    # STEP import, over OpenCASCADE (Bridge/tools/fetch-occt.sh; its headers
+    # are on both builds' include paths because Model.hpp needs them).
+    printf 'cxx\t%s\n' "$SRC/libslic3r/Format/STEP.cpp"
+
     # boost::iostreams' compiled bit that DRC.cpp maps files with.
     printf 'cxx\t%s\t-DBOOST_IOSTREAMS_SOURCE -DBOOST_IOSTREAMS_NO_LIB\n' \
         "$ROOT/Bridge/cache/boost-iostreams-1.90/src/mapped_file.cpp"
@@ -269,7 +273,7 @@ engine_sources() {
     printf 'c\t%s\t-I%s/include -w\n' "$DEPS/mcut/source/shewchuk.c" "$DEPS/mcut"
     printf 'cxx\t%s\t-I%s/include -include boost/multiprecision/gmp.hpp\n' "$SRC/libslic3r/MeshBoolean.cpp" "$DEPS/mcut"
 
-    # adapter stubs (STEP/SVG — loud throws, upstream untouched)
+    # adapter stubs (loud throws, upstream untouched)
     printf 'cxx\t%s\n' "$ROOT/Bridge/engine-cxx/format_stubs.cpp"
     printf 'cxx\t%s\n' "$ROOT/Bridge/engine-cxx/orca_calibration.cpp"
     # real thumbnail parse/encode (PNG via miniz, QOI vendored; JPEG hits the

@@ -37,6 +37,9 @@ for required in "$HOST_BOOST/version.hpp" "$HOST_EIGEN/Eigen/Core" "$HOST_CGAL/v
                 "$HOST_GMP_H" "$HOST_MPFR_H" "$SDK" "$CLANG"; do
     [ -e "$required" ] || { echo "FATAL: missing build input $required" >&2; exit 1; }
 done
+# OpenCASCADE for STEP, built for this slice by Bridge/tools/fetch-occt.sh.
+OCCT="${ORCAPAD_OCCT_ROOT:?the prefix printed by Bridge/tools/fetch-occt.sh device or simulator}"
+[ -f "$OCCT/complete" ] || { echo "FATAL: no OpenCASCADE at $OCCT" >&2; exit 1; }
 # Optional compiler launcher (CI: ccache).
 read -ra LAUNCHER <<< "${ORCAPAD_CC_LAUNCHER:-}"
 sha256_stdin() { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; }
@@ -59,8 +62,8 @@ CFLAGS=(
     # (Homebrew) cannot emit ___gmp* references nothing can satisfy.
     -DCGAL_DISABLE_GMP=1
     # ORDER MATTERS: shims FIRST so adapter headers (boost/log, boost/nowide,
-    # tbb, openssl, occt) win over symlinked real boost headers in gen/.
-    -I"$ROOT/Bridge/shim" -I"$ROOT/Bridge/shim/occt-stub"
+    # tbb, openssl) win over symlinked real boost headers in gen/.
+    -I"$ROOT/Bridge/shim" -I"$OCCT/include"
     # real oneTBB (Bridge/engine-sources.sh), resumable tasks off
     -I"$ROOT/Bridge/cache/oneTBB/include" -D__TBB_RESUMABLE_TASKS=0
     -I"$SRC" -I"$SRC/libslic3r" -I"$BUILD/gen"
@@ -269,6 +272,12 @@ fi
 if [ "$armap" != "Archive map" ]; then
     echo "FATAL: archive has no symbol index (Apple's linker would reject it)" >&2; exit 1
 fi
+# OpenCASCADE's archives go in as they are: a linker only takes the members
+# that something refers to.
+command -v xcrun >/dev/null 2>&1 || { echo "FATAL: merging OpenCASCADE needs Apple's libtool" >&2; exit 1; }
+mv "$OUT/libOrcaBridgeCore.a" "$BUILD/engine-only.a"
+xcrun libtool -static -no_warning_for_no_symbols \
+    -o "$OUT/libOrcaBridgeCore.a" "$BUILD/engine-only.a" "$OCCT"/lib/libTK*.a
 cp "$ROOT/Bridge/engine-cxx/orca_bridge.h" "$OUT/Headers/orca_bridge.h"
 cat > "$OUT/Headers/module.modulemap" <<'EOF'
 module OrcaBridgeCore {
