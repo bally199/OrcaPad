@@ -25,6 +25,7 @@
     asked about. NOT yet run against the live service.
   * NOT verified on hardware: the FlashForge plugin against a real Creator 5
     Pro, and Bambu LAN against a real printer (both only simulated).
+  * Build 37.1 (2026-12-25) is the first with all of this.
   * wip/** branches build on the Mac with quick.yml; tags in the commit
     message choose the simulators and tests.
 

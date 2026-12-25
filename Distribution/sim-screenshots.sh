@@ -34,7 +34,7 @@ DERIVED="${DERIVED:-$WORK/dd}"
 # Every dotted name in the sources that is not one of our own identifiers:
 # testIconsExist looks each up as an SF Symbol.
 grep -rhoE --include='*.swift' '"[a-z][a-z0-9]*([.][a-z0-9]+)+"' "$ROOT/Sources/OrcaPad" | tr -d '"' |
-    grep -vE '^(action|api|app|bambu|calibration|cloud|config|menu|page|permission|plugin|plugins|preferences|prepare[.]mode|preset|presets|process|recent|slice|step|tips|tool[.]orcaslicer|ui|units|upload|window|www)[.]|[.]com$' |
+    grep -vE '^(action|api|app|bambu|calibration|cloud|config|debug|menu|page|permission|plugin|plugins|preferences|prepare[.]mode|preset|presets|process|recent|slice|step|tips|tool[.]orcaslicer|ui|units|upload|window|www)[.]|[.]com$' |
     sort -u > "$OUT_DIR/symbols.txt"
 cp "$ROOT/Bridge/tools/fixtures/box-and-cylinder.step" "$OUT_DIR/"
 
