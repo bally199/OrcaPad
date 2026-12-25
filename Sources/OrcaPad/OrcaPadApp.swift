@@ -12,6 +12,9 @@ struct OrcaPadApp: App {
             RootView()
                 .environment(environment)
                 .task { await environment.bootstrap() }
+                #if DEBUG
+                .onAppear { AnimationProbe.startIfAsked() }
+                #endif
         }
     }
 }

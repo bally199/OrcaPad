@@ -370,7 +370,7 @@ final class WorkflowTests: XCTestCase {
 
     private func launch(tab: String, arguments: [String] = []) {
         app = XCUIApplication()
-        app.launchArguments = ["-tips.enabled", "NO", "-orcapad.initialTab", tab] + arguments
+        app.launchArguments = ["-tips.enabled", "NO", "-orcapad.initialTab", tab, "-debug.animations", "YES"] + arguments
         app.launch()
     }
 

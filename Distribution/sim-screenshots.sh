@@ -59,6 +59,8 @@ XCTESTRUN="$(ls -t "$DERIVED"/Build/Products/*.xctestrun 2>/dev/null | head -1)"
 [ "${ONLY:-}" != build ] || { step "built; no tests asked for"; exit 0; }
 SELECTED=()
 for test in ${TESTS:-}; do SELECTED+=("-only-testing:OrcaPadUITests/WorkflowTests/$test"); done
+# TIMES: repeat the tests until one fails, to catch what fails now and then.
+[ -z "${TIMES:-}" ] || SELECTED+=(-test-iterations "$TIMES" -run-tests-until-failure)
 
 # limited <seconds> <command...>: run a command, killed if it outlives the
 # limit (simctl occasionally hangs; macOS has no timeout).

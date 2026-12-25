@@ -9,6 +9,7 @@
 # The commit message chooses what happens after the build:
 #   [ipad] [iphone]      run the UI tests on these simulators (in this order)
 #   [test:testPages]     only these test methods (may repeat)
+#   [times:8]            repeat them until one fails
 # Without one of them the job stops once everything compiles.
 name: Quick build
 
@@ -75,7 +76,8 @@ jobs:
           export XCODEGEN="$tool/xcodegen/bin/xcodegen" DERIVED="$HOME/.orcapad-ci/derived" ONLY=build
           case "$MESSAGE" in *'[ipad]'*'[iphone]'*) ONLY= ;; *'[ipad]'*) ONLY=ipad ;; *'[iphone]'*) ONLY=iphone ;; esac
           TESTS="$(printf '%s' "$MESSAGE" | grep -oE '\[test:[A-Za-z]+\]' | sed -E 's/\[test:(.*)\]/\1/' | tr '\n' ' ' || true)"
-          export TESTS
+          TIMES="$(printf '%s' "$MESSAGE" | grep -oE '\[times:[0-9]+\]' | head -1 | tr -dc 0-9 || true)"
+          export TESTS TIMES
           ./Distribution/sim-screenshots.sh
       - name: Attach the results
         if: always()
