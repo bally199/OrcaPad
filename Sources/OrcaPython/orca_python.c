@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -392,6 +393,10 @@ char *opy_start(const opy_paths *paths, opy_host host) {
 
     g_host = host;
     t_host = 1;
+    // Py_InitializeEx(0) leaves every signal alone, also the one Python
+    // normally ignores: without this, a page that closes its connection while
+    // a plugin answers it ends the whole app, without a crash report.
+    signal(SIGPIPE, SIG_IGN);
     py.Py_InitializeEx(0);
     char *failure = NULL;
     PyObject *module = py.PyImport_AddModule("_orcapad");

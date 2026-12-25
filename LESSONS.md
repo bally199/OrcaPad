@@ -461,3 +461,7 @@ in ~/xtool-cheatsheet.md — link, don't duplicate.)
   the last block is lost.
 - A STEP file's "split compound" makes parts of one object, not objects,
   whatever desktop's label says.
+- An app that is suddenly gone without a crash report: think of SIGPIPE.
+  `Py_InitializeEx(0)` does not ignore it as `python` does, so a page that
+  closed its connection while a plugin answered ended OrcaPad. Seen as one
+  failed testPlugin in five; never call such a failure flaky.

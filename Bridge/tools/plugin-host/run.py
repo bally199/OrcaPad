@@ -97,6 +97,17 @@ def child():
     result = []
     t = threading.Thread(target=lambda: result.append(attempt(lambda: open({outside!r})))); t.start(); t.join()
     if result != ["refused"]: raise RuntimeError(result)
+def closed_pipe():
+    # a page that went away while its answer was being written
+    server = socket.socket(); server.bind(("127.0.0.1", 0)); server.listen()
+    client = socket.create_connection(server.getsockname())
+    served, _ = server.accept()
+    client.close()
+    try:
+        for _ in range(50): served.send(b"x" * 1000); time.sleep(0.01)
+    except (BrokenPipeError, ConnectionResetError):
+        return
+    raise RuntimeError("nobody noticed")
 def own():
     path = os.path.join(orca.host.plugin.storage(), "mine.txt")
     open(path, "w").write("x"); assert open(path).read() == "x"; os.remove(path)
@@ -106,7 +117,7 @@ class Probe(orca.script.ScriptPluginCapabilityBase):
         import json
         s = lambda: socket.socket()
         return orca.ExecutionResult.success(json.dumps(dict(
-            own=attempt(own),
+            own=attempt(own), closed_pipe=attempt(closed_pipe),
             read=attempt(lambda: open({outside!r})),
             write=attempt(lambda: open({outside!r}, "w")),
             traverse=attempt(lambda: open(orca.host.plugin.storage() + "/../../secret.txt")),
@@ -131,7 +142,7 @@ loaded = app.call("load", key="probe", path=probe)
 check(loaded.get("ok") == [{"name": "Probe", "type": "Script", "supported": True, "config_ui": False}],
       f"probe loads: {loaded}")
 outcome = json.loads(app.call("execute", key="probe", capability="Probe")["ok"]["message"])
-for name in ("own", "loopback", "child", "raw_thread"):
+for name in ("own", "closed_pipe", "loopback", "child", "raw_thread"):
     check(outcome[name] == "allowed", f"{name}: {outcome[name]}")
 for name in ("read", "write", "traverse", "link", "listing", "other", "stdlib_write", "process", "system",
              "network", "udp", "serve"):
