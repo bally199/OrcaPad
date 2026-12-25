@@ -644,7 +644,12 @@ struct PrepareTabView: View {
             HStack(spacing: 10) {
                 blockTitle("Process")
                 // Desktop's Global / Objects switch.
-                scopeSwitch
+                Picker("Settings of", selection: $processScope) {
+                    ForEach(ProcessScope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .fixedSize()
+                .accessibilityIdentifier("process.scope")
                 Spacer()
                 if processScope == .global {
                     modeMenu(for: .process)
@@ -659,34 +664,6 @@ struct PrepareTabView: View {
                 searchField
             }
         }
-    }
-
-    /// Not a segmented Picker: when the sidebar makes room for the keyboard,
-    /// iOS 27 can leave that control's glass lens animating for good.
-    private var scopeSwitch: some View {
-        HStack(spacing: 0) {
-            ForEach(ProcessScope.allCases, id: \.self) { scope in
-                let isOn = scope == processScope
-                Button {
-                    processScope = scope
-                } label: {
-                    Text(scope.rawValue)
-                        .font(.footnote.weight(isOn ? .semibold : .regular))
-                        .foregroundStyle(isOn ? Color.white : DesktopTheme.quietText)
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 28)
-                        .background(isOn ? DesktopTheme.accent : .clear, in: Capsule())
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(isOn ? .isSelected : [])
-            }
-        }
-        .padding(2)
-        .background(DesktopTheme.cardBackground, in: Capsule())
-        .fixedSize()
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("process.scope")
     }
 
     private var searchField: some View {

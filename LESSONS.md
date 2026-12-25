@@ -465,8 +465,9 @@ in ~/xtool-cheatsheet.md — link, don't duplicate.)
   `Py_InitializeEx(0)` does not ignore it as `python` does, so a page that
   closed its connection while a plugin answered ended OrcaPad. Seen as one
   failed testPlugin in five; never call such a failure flaky.
-- "App animations complete notification not received" now and then: run the
-  test with `[times:12]` in a quick build and read the `animations` lines of
-  the app log (App/AnimationProbe.swift). On iOS 27 it was a segmented
-  Picker whose glass lens kept a CAMatchMoveAnimation when the sidebar was
-  laid out anew for the keyboard.
+- "App animations complete notification not received": XCUITest on iOS 27
+  sometimes misses that signal around the keyboard and waits a minute per
+  step. Before changing the app, compare the `animations` lines of the app
+  log (App/AnimationProbe.swift) between passing and failing repetitions
+  (`[times:12]` in a quick build). On 2026-12-25 only the caret was moving
+  in the failing one, and the system's glass lenses move in passing runs too.
