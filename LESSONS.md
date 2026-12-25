@@ -465,3 +465,8 @@ in ~/xtool-cheatsheet.md — link, don't duplicate.)
   `Py_InitializeEx(0)` does not ignore it as `python` does, so a page that
   closed its connection while a plugin answered ended OrcaPad. Seen as one
   failed testPlugin in five; never call such a failure flaky.
+- "App animations complete notification not received" now and then: run the
+  test with `[times:12]` in a quick build and read the `animations` lines of
+  the app log (App/AnimationProbe.swift). On iOS 27 it was a segmented
+  Picker whose glass lens kept a CAMatchMoveAnimation when the sidebar was
+  laid out anew for the keyboard.
